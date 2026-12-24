@@ -27,6 +27,7 @@ from shared.storage import Storage
 
 logger = logging.getLogger(__name__)
 DELETE_LIMIT = 100  # of Telegram, per request
+DOWNLOAD_LIMIT = 20 * 1024 * 1024  # of Telegram, for bots
 router = Router()
 
 
@@ -156,6 +157,16 @@ async def achievements_command(message: Message, session: AsyncSession):
         ),
     ]
     await message.answer("\n".join(lines))
+
+
+def is_large_recording(message: Message) -> bool:
+    recording = message.voice or message.audio
+    return recording is not None and (recording.file_size or 0) > DOWNLOAD_LIMIT
+
+
+@router.message(is_large_recording)
+async def handle_large_recording(message: Message):
+    await message.answer(Lexicon.FILE_TOO_LARGE_MESSAGE)
 
 
 @router.message(F.text | F.voice | F.photo | F.audio)

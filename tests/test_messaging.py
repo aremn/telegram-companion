@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from bot.bot.core.messaging import formatted, get_chat_id, save_message
 from bot.bot.core.turn import Turn
-from bot.bot.handlers.message import handle_edited_message
+from bot.bot.handlers.message import handle_edited_message, router
 from shared.models import Message as SavedMessage
 from tests.conftest import FakeStorage, sent_message
 
@@ -74,6 +74,31 @@ async def test_when_the_group_moves_the_message_follows_and_the_new_chat_is_reme
     assert first[1].allow_sending_without_reply  # the user may have deleted the message
     assert second == (-100, None)
     assert await get_chat_id(chat.user, chat.session) == -100
+
+
+@pytest.mark.parametrize(
+    ("content", "handler"),
+    [
+        ({"audio": {"duration": 1, "file_size": 21 * 1024 * 1024}}, "handle_large_recording"),
+        ({"voice": {"duration": 1, "file_size": 21 * 1024 * 1024}}, "handle_large_recording"),
+        ({"audio": {"duration": 1, "file_size": 1024}}, "handle_message"),
+        ({"voice": {"duration": 1}}, "handle_message"),
+        ({"text": "hi"}, "handle_message"),
+    ],
+)
+async def test_a_recording_telegram_will_not_give_has_its_own_answer(content, handler):
+    for media in content.values():
+        if isinstance(media, dict):
+            media.update(file_id="f", file_unique_id="u")
+    message = Message.model_validate(
+        {"message_id": 1, "date": 0, "chat": {"id": 1, "type": "private"}, **content}
+    )
+    names = [
+        candidate.callback.__name__
+        for candidate in router.message.handlers
+        if (await candidate.check(message, bot=None))[0]
+    ]
+    assert names[0] == handler
 
 
 async def test_an_edit_removes_everything_after_it_even_from_the_same_second(chat, monkeypatch):
