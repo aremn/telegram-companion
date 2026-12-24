@@ -77,7 +77,7 @@ async def test_persona_state_is_created_after_a_reset(session, user, tmp_path, m
 
     monkeypatch.setattr(persona_worker, "generate_activity_state", generate)
     monkeypatch.setattr(memory, "EPISODES_DIR", tmp_path)
-    await persona_worker.update_persona_state_for_user(user, session)
+    await persona_worker.update_activity(session, user.id, datetime.now(UTC))
     assert (await session.scalar(select(PersonaState))).mood_reason == "reading"
     assert memory.load_episodes(user.id)[0]["activity"] == "reading"
 

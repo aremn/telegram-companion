@@ -1,78 +1,111 @@
+"""Changes what the persona is doing every few hours. Sometimes this is a reason to write first."""
+
 import asyncio
 import logging
 import random
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bot.llm.memory import add_episode
 from bot.llm.persona_activity import ActivityState, generate_activity_state
-from shared.models import Mood, PersonaState, Task, TaskStatus, User
+from shared.models import Message, MessageRole, PersonaState, Task, TaskStatus, User
 from shared.persona import load_persona_profile
 from shared.user_state import get_user_preferences
 
 logger = logging.getLogger(__name__)
 
-ACTIVITY_MIN_INTERVAL_SECONDS = 2 * 60 * 60
-ACTIVITY_MAX_INTERVAL_SECONDS = 4 * 60 * 60
-ACTIVITY_PING_PROBABILITY = 0.2
-ACTIVITY_PING_DELAY_RANGE_SECONDS = (180, 900)
+ACTIVITY_LASTS_SECONDS = (2 * 60 * 60, 4 * 60 * 60)
+# Nobody sees the activity of a persona they do not talk to.
+FORGOTTEN_AFTER = timedelta(days=3)
+PING_DELAY_SECONDS = (180, 900)
+PING_HOURS = range(9, 22)  # where the user lives
 
 
-def _build_previous_state(persona_state: PersonaState) -> ActivityState:
+async def users_to_update(session: AsyncSession, now: datetime) -> list[int]:
+    talked = select(Message.user_id).where(
+        Message.role == MessageRole.user,
+        Message.created_at_ts > int((now - FORGOTTEN_AFTER).timestamp()),
+    )
+    rows = await session.execute(
+        select(User.id, PersonaState.last_updated_ts)
+        .outerjoin(PersonaState, PersonaState.user_id == User.id)
+        .where(User.timezone.is_not(None), User.id.in_(talked))
+        .order_by(User.id)
+    )
+    return [
+        user_id for user_id, updated in rows if updated is None or _is_over(user_id, updated, now)
+    ]
+
+
+def _is_over(user_id: int, updated_ts: int, now: datetime) -> bool:
+    # The same user and time always give the same duration, so frequent checks do not shorten it.
+    duration = random.Random(f"{user_id}:{updated_ts}").randint(*ACTIVITY_LASTS_SECONDS)
+    return now.timestamp() >= updated_ts + duration
+
+
+async def update_activity(session: AsyncSession, user_id: int, now: datetime) -> None:
+    user = await session.get_one(User, user_id)
+    state = await session.scalar(select(PersonaState).where(PersonaState.user_id == user_id))
+    activity = await generate_activity_state(
+        current_time=now,
+        user_timezone=user.timezone,
+        previous_state=_previous(state) if state else None,
+        persona_profile=load_persona_profile(await get_user_preferences(session, user_id)),
+    )
+    if state is None:
+        state = PersonaState(user_id=user_id)
+        session.add(state)
+    state.energy_level = activity.busy_level
+    state.mood_reason = activity.activity
+    state.last_day_summary = (
+        f"{activity.status_note} | goal: {activity.mini_goal} | vibe: {activity.emotion_nuance}"
+        f" | place: {activity.place} | people: {', '.join(activity.people) or 'одна'}"
+    )
+    state.last_updated_ts = int(now.timestamp())
+    if ping_at := next_ping(activity.busy_level, user.timezone, now):
+        session.add(
+            Task(
+                user_id=user_id,
+                scheduled_at_ts=int(ping_at.timestamp()),
+                prompt=_ping_prompt(activity),
+                description="spontaneous_activity_ping",
+                status=TaskStatus.pending,
+            )
+        )
+    await session.commit()
+    add_episode(user_id, {"ts": now.isoformat(), **activity.model_dump()})
+    logger.info("User %s: the persona is now busy with %s", user_id, activity.activity)
+
+
+def _previous(state: PersonaState) -> ActivityState:
     return ActivityState(
-        activity=persona_state.mood_reason or "ничего особенного",
-        busy_level=persona_state.energy_level,
-        status_note=persona_state.last_day_summary or "без деталей",
-        mini_goal="",
-        emotion_nuance="",
-        place="",
-        people=[],
+        activity=state.mood_reason or "ничего особенного",
+        busy_level=state.energy_level,
+        status_note=state.last_day_summary or "без деталей",
     )
 
 
-def _compute_next_due_ts(user_id: int, last_updated_ts: int) -> int:
-    rng = random.Random(f"{user_id}:{last_updated_ts}")
-    return last_updated_ts + rng.randint(
-        ACTIVITY_MIN_INTERVAL_SECONDS, ACTIVITY_MAX_INTERVAL_SECONDS
-    )
+def next_ping(busy_level: int, timezone: str, now: datetime) -> datetime | None:
+    """When to write first, if at all. A busy persona does it less often, and nobody is woken up."""
+    probability = 0.05 if busy_level >= 8 else 0.25 if busy_level <= 3 else 0.2
+    if random.random() >= probability:
+        return None
+    moment = now + timedelta(seconds=random.randint(*PING_DELAY_SECONDS))
+    return moment if moment.astimezone(ZoneInfo(timezone)).hour in PING_HOURS else None
 
 
-def _should_refresh(persona_state: PersonaState, now_ts: int) -> tuple[bool, int]:
-    last_ts = persona_state.last_updated_ts or 0
-    due_ts = _compute_next_due_ts(persona_state.user_id, last_ts)
-    return now_ts >= due_ts, due_ts
-
-
-async def _maybe_schedule_activity_ping(
-    user: User,
-    session: AsyncSession,
-    state: ActivityState,
-    now_ts: int,
-) -> None:
-    rng = random.Random(f"ping:{user.id}:{now_ts}")
-
-    if state.busy_level >= 8:
-        ping_prob = 0.05
-    elif state.busy_level <= 3:
-        ping_prob = 0.25
-    else:
-        ping_prob = ACTIVITY_PING_PROBABILITY
-
-    if rng.random() > ping_prob:
-        return
-
-    delay_seconds = rng.randint(*ACTIVITY_PING_DELAY_RANGE_SECONDS)
-    scheduled_at_ts = int((datetime.now(UTC) + timedelta(seconds=delay_seconds)).timestamp())
-    prompt = (
+def _ping_prompt(activity: ActivityState) -> str:
+    return (
         "Короткий живой пинг без повода (1 сообщение). "
         "Начни с вопроса как дела и чем он сейчас занят. "
         "Если уже задавала такой вопрос совсем недавно, замени на короткую нейтральную версию. "
         "Сейчас не рассказывай, чем ты занята, и не отправляй второе сообщение (без wait). "
-        f"Твое текущее занятие (на потом): {state.activity}. "
-        f"Контекст занятия: {state.status_note}. "
-        f"Занятость: {state.busy_level}/10. "
+        f"Твое текущее занятие (на потом): {activity.activity}. "
+        f"Контекст занятия: {activity.status_note}. "
+        f"Занятость: {activity.busy_level}/10. "
         "После ответа пользователя, если он спросит «а ты?»/«а ты чем?» или если уместно, "
         "расскажи про это занятие. "
         "Учитывай последнее сообщение пользователя, оттолкнись от него если возможно. "
@@ -81,143 +114,30 @@ async def _maybe_schedule_activity_ping(
         "Не создавай задач или напоминаний."
     )
 
-    task = Task(
-        user_id=user.id,
-        scheduled_at_ts=scheduled_at_ts,
-        prompt=prompt,
-        description="spontaneous_activity_ping",
-        status=TaskStatus.pending,
-    )
-    session.add(task)
-    await session.flush()
 
-    logger.info(
-        "Scheduled activity ping task %s for user %s at %s (delay %ss)",
-        task.id,
-        user.telegram_id,
-        scheduled_at_ts,
-        delay_seconds,
-    )
-
-
-async def update_persona_state_for_user(
-    user: User,
-    session: AsyncSession,
-) -> None:
-    try:
-        if not user.timezone:
-            logger.debug(f"User {user.telegram_id} has no timezone, skipping")
-            return
-
-        result = await session.execute(select(PersonaState).where(PersonaState.user_id == user.id))
-        persona_state = result.scalar_one_or_none()
-
-        now_utc = datetime.now(UTC)
-        now_ts = int(now_utc.timestamp())
-
-        previous_state = _build_previous_state(persona_state) if persona_state else None
-
-        if persona_state:
-            should_refresh, due_ts = _should_refresh(persona_state, now_ts)
-            if not should_refresh:
-                next_iso = datetime.fromtimestamp(due_ts, tz=UTC).isoformat()
-                logger.debug(
-                    "Skipping activity refresh for user %s (next after %s / %s)",
-                    user.telegram_id,
-                    due_ts,
-                    next_iso,
-                )
-                return
-
-        logger.info(f"Generating new activity state for user {user.telegram_id}")
-        preferences = await get_user_preferences(session, user.id)
-        persona_profile = load_persona_profile(preferences)
-
-        new_state = await generate_activity_state(
-            current_time=now_utc,
-            user_timezone=user.timezone,
-            previous_state=previous_state,
-            persona_profile=persona_profile,
-        )
-
-        if persona_state:
-            persona_state.current_mood = Mood.neutral
-            persona_state.energy_level = new_state.busy_level
-            persona_state.mood_reason = new_state.activity
-            persona_state.last_day_summary = f"{new_state.status_note} | goal: {new_state.mini_goal} | vibe: {new_state.emotion_nuance} | place: {new_state.place} | people: {', '.join(new_state.people) if new_state.people else 'одна'}"
-            persona_state.last_updated_ts = now_ts
-        else:
-            persona_state = PersonaState(
-                user_id=user.id,
-                current_mood=Mood.neutral,
-                energy_level=new_state.busy_level,
-                mood_reason=new_state.activity,
-                last_day_summary=(
-                    f"{new_state.status_note} | goal: {new_state.mini_goal} | vibe: {new_state.emotion_nuance} | place: {new_state.place} | people: {', '.join(new_state.people) if new_state.people else 'одна'}"
-                ),
-                closeness=5,
-                trust=5,
-                affection=5,
-            )
-            persona_state.last_updated_ts = now_ts
-            session.add(persona_state)
-
-        await session.flush()
-        moment = datetime.fromtimestamp(now_ts, tz=UTC).isoformat()
-        add_episode(user.id, {"ts": moment, **new_state.model_dump()})
-
-        await _maybe_schedule_activity_ping(user, session, new_state, now_ts)
-        await session.commit()
-
-        logger.info(
-            "Updated activity for user %s: %s (busy %s/10)",
-            user.telegram_id,
-            new_state.activity,
-            new_state.busy_level,
-        )
-
-    except Exception as e:
-        logger.error(f"Failed to update persona state for user {user.id}: {e}", exc_info=True)
-        await session.rollback()
-
-
-async def update_all_persona_states(session_maker: async_sessionmaker[AsyncSession]) -> None:
-    async with session_maker() as session:
-        result = await session.execute(select(User).where(User.timezone.is_not(None)))
-        users = result.scalars().all()
-
-        logger.info(f"Updating activity states for {len(users)} users")
-
-        for user in users:
-            await update_persona_state_for_user(user, session)
+async def update_activities(session_pool: async_sessionmaker[AsyncSession], now: datetime) -> None:
+    async with session_pool() as session:
+        user_ids = await users_to_update(session, now)
+    for user_id in user_ids:
+        try:
+            async with session_pool() as session:
+                await update_activity(session, user_id, now)
+        except Exception:
+            logger.exception("The activity for user %s was not updated", user_id)
 
 
 async def persona_worker_loop(
-    session_maker: async_sessionmaker[AsyncSession],
-    check_interval_minutes: int = 20,
+    session_pool: async_sessionmaker[AsyncSession], check_interval_minutes: int
 ) -> None:
-    logger.info(f"Persona worker started (check every {check_interval_minutes} min)")
-
-    wait_seconds = max(60, check_interval_minutes * 60)
-
     while True:
         try:
-            await update_all_persona_states(session_maker)
-
-            logger.info("Next persona check in %s minutes", check_interval_minutes)
-            await asyncio.sleep(wait_seconds)
-
-        except asyncio.CancelledError:
-            logger.info("Persona worker cancelled")
-            break
-        except Exception as e:
-            logger.error(f"Error in persona worker: {e}", exc_info=True)
-            await asyncio.sleep(600)
+            await update_activities(session_pool, datetime.now(UTC))
+        except Exception:
+            logger.exception("Error in persona worker")
+        await asyncio.sleep(check_interval_minutes * 60)
 
 
 def start_persona_worker(
-    session_maker: async_sessionmaker[AsyncSession],
-    check_interval_minutes: int = 20,
-) -> asyncio.Task:
-    task = asyncio.create_task(persona_worker_loop(session_maker, check_interval_minutes))
-    return task
+    session_pool: async_sessionmaker[AsyncSession], check_interval_minutes: int = 20
+) -> asyncio.Task[None]:
+    return asyncio.create_task(persona_worker_loop(session_pool, check_interval_minutes))
