@@ -1,42 +1,29 @@
-from __future__ import annotations
+"""Writes this bot's side of a conversation with another bot."""
 
 import asyncio
 import logging
+import random
 import re
-import secrets
-from datetime import UTC, datetime
 
 from aiogram import Bot
 from google.genai.types import Content, Part
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bot.bot.core.actions import process_response
 from bot.bot.core.messaging import chat_id_from, get_last_message
 from bot.bot.core.relationship import update_relationship
-from bot.bot.self_chat.bridge import (
-    reset_self_chat_user_in_other_bot_db,
-    write_message_to_other_bot_db,
-)
+from bot.bot.self_chat.service import is_started, started_partner, stop, tell_partner
 from bot.llm import generate_response
 from bot.llm.preprocessors_genai import build_history
-from bot.llm.response_model import ActionAnswerText, Response
-from shared.config import config
-from shared.models import MessageRole, User, UserPreference
-from shared.self_chat import (
-    SELF_CHAT_INTRO_SENT_PREFIX,
-    SELF_CHAT_NUDGE10_SENT_PREFIX,
-    SELF_CHAT_NUDGE20_SENT_PREFIX,
-    SELF_CHAT_STARTED_KEY,
-    SELF_CHAT_SYSTEM_PROMPT_APPEND,
-    self_chat_role,
-)
+from bot.llm.response_model import ActionAnswerText
+from shared.models import MessageRole, User
+from shared.self_chat import SELF_CHAT_PREFIX, SELF_CHAT_SYSTEM_PROMPT_APPEND, self_chat_role
 from shared.storage import Storage
 from shared.user_state import get_user_preferences, set_user_preference
 
 logger = logging.getLogger(__name__)
 
-_FAREWELL_END_RE = re.compile(
+FAREWELL = re.compile(
     r"(?:^|[\s,;:.!?])("
     r"пока(?:\s+пока)?"
     r"|до\s+завтра"
@@ -51,7 +38,7 @@ _FAREWELL_END_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
-_SELF_CHAT_INTRO_SCENES: tuple[str, ...] = (
+INTRO_SCENES: tuple[str, ...] = (
     "Ты листаешь Тиндер. Видишь девушку, у которой на фото огромный рыжий кот, который смотрит на пиццу с ненавистью.",
     "Ты листаешь Тиндер. У девушки на фото такса в очках сидит за столом, как будто пришла на собеседование вместо неё.",
     "Ты листаешь Тиндер. На фото девушка держит багет как меч и выглядит так, будто сейчас вызовет кого-то на дуэль за круассан.",
@@ -62,11 +49,7 @@ _SELF_CHAT_INTRO_SCENES: tuple[str, ...] = (
     "Ты листаешь Тиндер. На фото девушка в лифте делает селфи, а рядом табличка «НЕ РАЗГОВАРИВАЙТЕ СО МНОЙ ДО КОФЕ».",
 )
 
-
-def _build_self_chat_intro_prompt() -> str:
-    scene = secrets.choice(_SELF_CHAT_INTRO_SCENES)
-    return f"""
-{scene}
+INTRO_RULES = """
 Напиши первое сообщение.
 - НЕ здоровайся формально ("Привет, я Макс") и не представляйся.
 - НЕ пиши: "Привет, как дела?", "Красивые фото", "Давай знакомиться".
@@ -76,245 +59,88 @@ def _build_self_chat_intro_prompt() -> str:
 - Коротко: 1 предложение (можно закончить вопросом, но не обязательно).
 """.strip()
 
-
-def _self_chat_system_nudge(
-    *,
-    preferences: dict[str, str],
-    chat_id: int,
-    next_message_index: int,
-) -> tuple[str | None, str | None]:
-    key20 = f"{SELF_CHAT_NUDGE20_SENT_PREFIX}{chat_id}"
-    if preferences.get(key20) != "true" and next_message_index >= 20:
-        return (
-            "[System note: Разговор идёт давно. Подведи к естественному завершению.]",
-            key20,
-        )
-
-    key10 = f"{SELF_CHAT_NUDGE10_SENT_PREFIX}{chat_id}"
-    if preferences.get(key10) != "true" and next_message_index >= 10:
-        return (
-            "[System note: Вы уже достаточно пошутили. Пора узнать друг друга получше. Смени тему с котов на что-то личное.]",
-            key10,
-        )
-
-    return None, None
+# After so many messages the bot gets a hint, once each.
+NUDGES = {
+    20: "[System note: Разговор идёт давно. Подведи к естественному завершению.]",
+    10: "[System note: Вы уже достаточно пошутили. Пора узнать друг друга получше. "
+    "Смени тему с котов на что-то личное.]",
+}
 
 
-def _is_farewell(text: str) -> bool:
-    tail = text.strip()[-220:]
-    return bool(_FAREWELL_END_RE.search(tail))
+def is_farewell(text: str) -> bool:
+    return bool(FAREWELL.search(text.strip()[-220:]))
 
 
-async def _is_self_chat_started(session: AsyncSession, user_id: int) -> bool:
-    value = await session.scalar(
-        select(UserPreference.value)
-        .where(UserPreference.user_id == user_id)
-        .where(UserPreference.key == SELF_CHAT_STARTED_KEY)
-    )
-    return str(value) == "true"
+def next_nudge(preferences: dict[str, str], messages: int) -> int | None:
+    """The number in NUDGES of the hint that is due."""
+    due = next((limit for limit in NUDGES if messages >= limit), None)
+    return None if due is None or f"{SELF_CHAT_PREFIX}nudge{due}" in preferences else due
 
 
-async def _load_self_chat_user_ids(session: AsyncSession) -> list[int]:
-    if not config.self_chat_partner_bot_id:
-        return []
+async def take_turn(partner: User, bot: Bot, session: AsyncSession, storage: Storage) -> None:
+    """Answer the partner, or open the conversation. Do nothing if it is the partner's turn."""
+    said = await get_last_message(partner.id, MessageRole.user, session)
+    answered = await get_last_message(partner.id, MessageRole.assistant, session)
+    if answered and (said is None or answered.id > said.id):
+        return
+    if said is None and self_chat_role() != "male":
+        return
 
-    rows = await session.scalars(
-        select(User.id)
-        .join(UserPreference, UserPreference.user_id == User.id)
-        .where(User.telegram_id == config.self_chat_partner_bot_id)
-        .where(UserPreference.key == SELF_CHAT_STARTED_KEY)
-        .where(UserPreference.value == "true")
-    )
-    return [int(value) for value in rows if value is not None]
-
-
-async def _tell_the_other_bot(response: Response, chat_id: int) -> None:
-    """Telegram does not deliver messages of one bot to another."""
-    texts = [a.text for a in response.actions if isinstance(a, ActionAnswerText) and a.text]
-    now = int(datetime.now(UTC).timestamp())
-    for number, text in enumerate(texts):
-        await write_message_to_other_bot_db(
-            text=text, chat_id=chat_id, telegram_message_id=0, created_at_ts=now + number
-        )
-
-
-async def _maybe_initiate_empty_dialogue(
-    user: User,
-    bot: Bot,
-    session: AsyncSession,
-    storage: Storage,
-    *,
-    chat_id: int,
-    preferences: dict[str, str],
-) -> bool:
-    user_id = user.id
-
-    last_user_msg = await get_last_message(user_id, MessageRole.user, session)
-    last_assistant_msg = await get_last_message(user_id, MessageRole.assistant, session)
-
-    if last_user_msg or last_assistant_msg:
-        return False
-
-    if self_chat_role() != "male":
-        return False
-
-    intro_key = f"{SELF_CHAT_INTRO_SENT_PREFIX}{chat_id}"
-    if preferences.get(intro_key) == "true":
-        return True
-
-    prompt = _build_self_chat_intro_prompt()
-    messages = [Content(role="user", parts=[Part(text=prompt)])]
+    preferences = await get_user_preferences(session, partner.id)
+    chat_id = chat_id_from(preferences, partner)
+    instructions, nudge = SELF_CHAT_SYSTEM_PROMPT_APPEND, None
+    if said is None:
+        intro = f"{random.choice(INTRO_SCENES)}\n{INTRO_RULES}"
+        history = [Content(role="user", parts=[Part(text=intro)])]
+    else:
+        await session.refresh(partner, attribute_names=["messages"])
+        history = await build_history(partner, storage)
+        nudge = next_nudge(preferences, len(partner.messages) + 1)
+        if nudge:
+            instructions += f"\n\n{NUDGES[nudge]}"
 
     response = await generate_response(
-        messages=messages,
-        user=user,
-        session=session,
-        additional_system_prompt=SELF_CHAT_SYSTEM_PROMPT_APPEND,
+        messages=history, user=partner, session=session, additional_system_prompt=instructions
     )
-    if not await _is_self_chat_started(session, user_id):
-        logger.info(
-            "Self-chat was stopped while generating intro; skipping send/bridge (user_id=%s).",
-            user_id,
-        )
-        return True
+    if not await is_started(session, partner.id):
+        logger.info("The conversation was stopped while the reply was written")
+        return
 
-    await process_response(response, bot, session, user, storage)
-    await set_user_preference(session, user_id, intro_key, "true")
-
+    await process_response(response, bot, session, partner, storage)
+    if nudge:
+        await set_user_preference(session, partner.id, f"{SELF_CHAT_PREFIX}nudge{nudge}", "true")
+    if said:
+        await update_relationship(bot, chat_id, partner, said, response, session)
+    # Sent messages are saved first, so an error below does not send them again.
     await session.commit()
 
-    if not await _is_self_chat_started(session, user_id):
-        logger.info(
-            "Self-chat was stopped after intro send; skipping cross-db bridge (user_id=%s).",
-            user_id,
-        )
-        await session.commit()
-        return True
-
-    await _tell_the_other_bot(response, chat_id)
-    await session.commit()
-    return True
-
-
-async def _process_user(user: User, bot: Bot, session: AsyncSession, storage: Storage) -> None:
-    user_id = user.id
-
-    preferences = await get_user_preferences(session, user_id)
-    chat_id = chat_id_from(preferences, user)
-
-    if await _maybe_initiate_empty_dialogue(
-        user,
-        bot,
-        session,
-        storage,
-        chat_id=chat_id,
-        preferences=preferences,
-    ):
-        return
-
-    last_user_msg = await get_last_message(user_id, MessageRole.user, session)
-    last_assistant_msg = await get_last_message(user_id, MessageRole.assistant, session)
-
-    if last_user_msg and last_assistant_msg:
-        if last_assistant_msg.id > last_user_msg.id:
-            return
-
-    if not last_user_msg:
-        return
-
-    await session.refresh(user, attribute_names=["messages"])
-    next_message_index = len(user.messages) + 1
-    messages = await build_history(user, storage)
-
-    nudge_text, nudge_key = _self_chat_system_nudge(
-        preferences=preferences,
-        chat_id=chat_id,
-        next_message_index=next_message_index,
-    )
-    additional_system_prompt = SELF_CHAT_SYSTEM_PROMPT_APPEND
-    if nudge_text:
-        additional_system_prompt = f"{additional_system_prompt.rstrip()}\n\n{nudge_text.strip()}\n"
-
-    response = await generate_response(
-        messages=messages,
-        user=user,
-        session=session,
-        additional_system_prompt=additional_system_prompt,
-    )
-    if not await _is_self_chat_started(session, user_id):
-        logger.info(
-            "Self-chat was stopped while generating response; skipping send/bridge (user_id=%s).",
-            user_id,
-        )
-        return
-
-    await process_response(response, bot, session, user, storage)
-    if nudge_key:
-        await set_user_preference(session, user_id, nudge_key, "true")
-
-    if not await _is_self_chat_started(session, user_id):
-        logger.info(
-            "Self-chat was stopped after sending response; skipping cross-db bridge (user_id=%s).",
-            user_id,
-        )
-        await session.commit()
-        return
-
-    await update_relationship(bot, chat_id, user, last_user_msg, response, session)
-
-    answer_texts = [
+    texts = [
         action.text.strip()
         for action in response.actions
-        if isinstance(action, ActionAnswerText) and action.text and action.text.strip()
+        if isinstance(action, ActionAnswerText) and action.text.strip()
     ]
-    if answer_texts and _is_farewell(answer_texts[-1]):
-        logger.info("Self-chat farewell detected; stopping (user_id=%s).", user_id)
-        await set_user_preference(session, user_id, SELF_CHAT_STARTED_KEY, "false")
-        user.processing_started_at_ts = None
-        user.last_updated_at_ts = None
-
-        await session.commit()
-        try:
-            await reset_self_chat_user_in_other_bot_db(chat_id=chat_id, start=False, wipe=False)
-        except Exception as exc:
-            logger.warning("Failed to stop other bot self-chat after farewell: %s", exc)
-        return
-
-    await _tell_the_other_bot(response, chat_id)
-    await session.commit()
+    if said and texts and is_farewell(texts[-1]):
+        logger.info("The bots said goodbye")
+        await stop(session, chat_id)
+    else:
+        await tell_partner(texts, chat_id)
 
 
 async def self_chat_worker_loop(
     bot: Bot,
     session_pool: async_sessionmaker[AsyncSession],
     storage: Storage,
-    check_interval: int = 4,
+    check_interval: int,
 ) -> None:
-    logger.info(
-        "Self-chat worker started (my_role=%s, check interval: %ss)",
-        self_chat_role(),
-        check_interval,
-    )
+    logger.info("Self-chat worker started as %s", self_chat_role())
     while True:
         try:
-            if not config.self_chat_mode:
-                await asyncio.sleep(check_interval)
-                continue
             async with session_pool() as session:
-                user_ids = await _load_self_chat_user_ids(session)
-                for user_id in user_ids:
-                    try:
-                        user = await session.get(User, user_id)
-                        if not user:
-                            continue
-                        await _process_user(user, bot, session, storage)
-                    except Exception as exc:
-                        logger.error("Self-chat user %s failed: %s", user_id, exc, exc_info=True)
-                        await session.rollback()
-        except Exception as exc:
-            logger.error("Self-chat worker error: %s", exc, exc_info=True)
-        finally:
-            await asyncio.sleep(check_interval)
+                if partner := await started_partner(session):
+                    await take_turn(partner, bot, session, storage)
+        except Exception:
+            logger.exception("Self-chat turn failed")
+        await asyncio.sleep(check_interval)
 
 
 def start_self_chat_worker(
@@ -322,5 +148,5 @@ def start_self_chat_worker(
     session_pool: async_sessionmaker[AsyncSession],
     storage: Storage,
     check_interval: int = 4,
-) -> asyncio.Task:
+) -> asyncio.Task[None]:
     return asyncio.create_task(self_chat_worker_loop(bot, session_pool, storage, check_interval))

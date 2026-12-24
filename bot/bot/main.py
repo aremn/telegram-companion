@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from bot.bot.handlers import router as handlers_router
 from bot.bot.middlewares.db import DbSessionMiddleware
 from bot.bot.persona_worker import start_persona_worker
+from bot.bot.self_chat.service import missing_setting
 from bot.bot.self_chat.worker import start_self_chat_worker
 from bot.bot.task_worker import start_task_worker
 from bot.bot.worker import process_generation_tasks
@@ -99,22 +100,16 @@ async def main() -> None:
     worker_task = asyncio.create_task(process_generation_tasks(bot, session_pool, storage))
     task_worker_task = start_task_worker(bot, session_pool, storage, check_interval=30)
     persona_worker_task = start_persona_worker(session_pool, check_interval_minutes=20)
-    self_chat_task = start_self_chat_worker(bot, session_pool, storage, check_interval=4)
+    workers = [worker_task, task_worker_task, persona_worker_task]
+    if missing_setting() is None:
+        workers.append(start_self_chat_worker(bot, session_pool, storage))
 
     try:
         await dispatcher.start_polling(bot)
     finally:
-        worker_task.cancel()
-        task_worker_task.cancel()
-        persona_worker_task.cancel()
-        self_chat_task.cancel()
-        try:
-            await worker_task
-            await task_worker_task
-            await persona_worker_task
-            await self_chat_task
-        except asyncio.CancelledError:
-            logging.info("Worker tasks cancelled.")
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
 
 
 def run() -> None:

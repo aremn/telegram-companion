@@ -13,7 +13,7 @@ class ConversationResetTests(unittest.IsolatedAsyncioTestCase):
         os.environ["TELEGRAM_BOT_TOKEN"] = f"{123456789}:{secrets.token_urlsafe(27)}"
         os.environ["GEMINI_API_KEY"] = secrets.token_urlsafe(32)
         os.environ["DB_URL"] = "sqlite+aiosqlite:///:memory:"
-        from bot.bot.core.reset import wipe_user_conversation_state_scoped
+        from bot.bot.core.reset import wipe_user_conversation_state
 
         engine = create_async_engine("sqlite+aiosqlite:///:memory:")
         try:
@@ -36,7 +36,7 @@ class ConversationResetTests(unittest.IsolatedAsyncioTestCase):
                     ]
                 )
                 await session.commit()
-                await wipe_user_conversation_state_scoped(session, first, wipe_files=False)
+                await wipe_user_conversation_state(session, first)
                 await session.commit()
                 remaining = (await session.scalars(select(Message))).all()
                 self.assertEqual(

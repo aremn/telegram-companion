@@ -1,14 +1,14 @@
-from __future__ import annotations
-
 import logging
 
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import Message
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bot.bot.self_chat.service import reset_self_chat, start_self_chat, stop_self_chat
+from bot.bot.self_chat import service
 from shared.config import config
+from shared.self_chat import self_chat_role
 
 logger = logging.getLogger(__name__)
 
@@ -17,54 +17,24 @@ router = Router(name="self-chat")
 router.message.filter(F.from_user.id.in_(config.admin_telegram_ids))
 
 
-@router.message(Command("selfchat"))
-async def selfchat_command(message: Message, session: AsyncSession):
-    if not config.self_chat_mode:
-        await message.answer("self-chat режим выключен")
+@router.message(Command("selfchat", "selfchat_stop", "selfchat_reset"))
+async def self_chat_command(message: Message, session: AsyncSession) -> None:
+    if setting := service.missing_setting():
+        await message.answer(f"Self-chat не настроен: нужна настройка {setting}")
         return
-    if not message.from_user:
-        return
-    if not config.self_chat_partner_bot_id:
-        await message.answer("SELF_CHAT_PARTNER_BOT_ID не настроен")
-        return
-
-    result = await start_self_chat(session, chat_id=message.chat.id)
-    if result == "already_started":
-        await message.answer("Self-chat уже запущен!")
-        return
-
-    role = result
-    if role == "male":
-        await message.answer("Self-chat запущен. Пишу первое сообщение...")
-    else:
-        await message.answer("Self-chat запущен. Жду сообщение от парня...")
-
-
-@router.message(Command("selfchat_stop"))
-async def selfchat_stop_command(message: Message, session: AsyncSession):
-    if not message.from_user:
-        return
-    if not config.self_chat_partner_bot_id:
-        await message.answer("SELF_CHAT_PARTNER_BOT_ID не настроен")
-        return
-
-    await stop_self_chat(session, chat_id=message.chat.id)
-    await message.answer("Self-chat остановлен")
-
-
-@router.message(Command("selfchat_reset"))
-async def selfchat_reset_command(message: Message, session: AsyncSession):
-    if not message.from_user:
-        return
-    if not config.self_chat_mode:
-        await message.answer("self-chat режим выключен")
-        return
-    if not config.self_chat_partner_bot_id:
-        await message.answer("SELF_CHAT_PARTNER_BOT_ID не настроен")
-        return
-
-    role = await reset_self_chat(session, chat_id=message.chat.id)
-    if role == "male":
-        await message.answer("Self-chat сброшен. Пишу первое сообщение...")
-    else:
-        await message.answer("Self-chat сброшен. Жду сообщение от парня...")
+    command = message.text.split()[0].split("@")[0]
+    try:
+        if command == "/selfchat_stop":
+            await service.stop(session, message.chat.id)
+            text = "Self-chat остановлен"
+        elif await service.start(session, message.chat.id, fresh=command == "/selfchat_reset"):
+            first = self_chat_role() == "male"
+            text = "Self-chat запущен. " + (
+                "Пишу первое сообщение..." if first else "Жду сообщение от парня..."
+            )
+        else:
+            text = "Self-chat уже запущен!"
+    except (SQLAlchemyError, OSError):
+        logger.exception("Self-chat was not changed")
+        text = "Не получилось: база второго бота недоступна"
+    await message.answer(text)
