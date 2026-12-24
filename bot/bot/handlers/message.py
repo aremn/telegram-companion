@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.bot.core.messaging import save_message
 from bot.bot.core.relationship import get_persona_state, unlock_quests
-from bot.bot.core.reset import delete_unused_files, wipe_user_conversation_state
+from bot.bot.core.reset import delete_unused_files, lock_history, wipe_user_conversation_state
 from bot.bot.lexicon import Lexicon
 from bot.llm.reference_photos import get_reference_photo_paths
 from shared.models import Message as DbMessage
@@ -208,6 +208,7 @@ async def handle_edited_message(message: Message, session: AsyncSession, storage
         logger.warning("Edited message %s not found in DB", message.message_id)
         return
 
+    await lock_history(session, user)
     result = await session.execute(
         delete(DbMessage)
         .where(DbMessage.user_id == user.id, DbMessage.id >= edited_id)

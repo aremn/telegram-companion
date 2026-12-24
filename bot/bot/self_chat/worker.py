@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from bot.bot.core.actions import process_response
 from bot.bot.core.messaging import chat_id_from, get_last_message
 from bot.bot.core.relationship import update_relationship
+from bot.bot.core.turn import row
 from bot.bot.self_chat.service import is_started, started_partner, stop, tell_partner
 from bot.llm import generate_response
 from bot.llm.preprocessors_genai import build_history
@@ -108,7 +109,7 @@ async def take_turn(partner: User, bot: Bot, session: AsyncSession, storage: Sto
         logger.info("The conversation was stopped or reset while the reply was written")
         return
 
-    await process_response(response, bot, session, partner, storage, said and said.id)
+    await process_response(response, bot, session, partner, storage, said and row(said))
     if nudge:
         await set_user_preference(session, partner.id, f"{SELF_CHAT_PREFIX}nudge{nudge}", "true")
     if said:

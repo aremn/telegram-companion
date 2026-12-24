@@ -7,11 +7,13 @@ from types import SimpleNamespace
 import pytest
 from google.genai import types
 from google.genai.errors import ServerError
+from sqlalchemy import func, select
 
 from bot.bot import worker
 from bot.bot.core import reply as reply_module
 from bot.bot.core.reply import reply
 from bot.bot.core.reset import wipe_user_conversation_state
+from bot.bot.core.turn import ConversationGone, Turn, row
 from bot.bot.lexicon import Lexicon
 from bot.llm import response
 from bot.llm.response_model import Response
@@ -160,3 +162,18 @@ async def test_a_reply_belongs_to_the_message_it_was_written_for(chat, monkeypat
 
     assert scored == ([] if cleared else ["first"])
     assert (("send_message", "hello") in chat.bot.sent) is not cleared
+
+
+async def test_what_telegram_was_sending_while_the_memory_was_cleared_is_not_remembered(chat):
+    async def clear_meanwhile(**_):
+        await wipe_user_conversation_state(chat.session, chat.user)
+        await chat.session.commit()
+        return SimpleNamespace(message_id=9)
+
+    said = Message(user_id=chat.user.id, role=MessageRole.user, text="first")
+    chat.session.add(said)
+    await chat.session.commit()
+    turn = Turn(chat.bot, chat.session, chat.user, FakeStorage(), 1, row(said))
+    with pytest.raises(ConversationGone):
+        await turn.send(clear_meanwhile)
+    assert await chat.session.scalar(select(func.count(Message.id))) == 0

@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from aiogram import Bot
 from aiogram.types import ReactionTypeEmoji
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.bot.core.media_actions import send_picture, send_selfie, send_video_note, send_voice
@@ -179,9 +179,9 @@ async def process_action(
     session: AsyncSession,
     user: User,
     storage: Storage,
-    answered_id: int | None,
+    reason: Select[tuple[int]] | None,
 ) -> None:
-    turn = Turn(bot, session, user, storage, await get_chat_id(user, session), answered_id)
+    turn = Turn(bot, session, user, storage, await get_chat_id(user, session), reason)
     await turn.check()
     await HANDLERS[type(action)](turn, action)
 
@@ -192,11 +192,11 @@ async def process_response(
     session: AsyncSession,
     user: User,
     storage: Storage,
-    answered_id: int | None,
+    reason: Select[tuple[int]] | None,
 ) -> list[Exception]:
     """Each action is saved on its own, so a failed one does not undo or stop the others.
 
-    The rest is dropped when the message that is answered is no longer there.
+    The rest is dropped when the reason, a message or a task, is no longer there.
 
     Return the errors of the failed actions.
     """
@@ -204,11 +204,11 @@ async def process_response(
     errors: list[Exception] = []
     for action in response.actions:
         try:
-            await process_action(action, bot, session, user, storage, answered_id)
+            await process_action(action, bot, session, user, storage, reason)
             await session.commit()
             logger.info("Action %s completed for user %s", action.type, user_id)
         except ConversationGone:
-            logger.info("The message of user %s is gone, the reply is dropped", user_id)
+            logger.info("User %s took the reason away, the rest is dropped", user_id)
             await session.rollback()
             await session.refresh(user)
             break

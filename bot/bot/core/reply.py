@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from bot.bot.core.actions import process_response
 from bot.bot.core.messaging import chat_id_from, get_last_message
 from bot.bot.core.relationship import update_relationship
+from bot.bot.core.turn import row
 from bot.bot.lexicon import Lexicon
 from bot.llm import ContentFilterError, generate_response
 from bot.llm.preprocessors_genai import build_history
@@ -52,6 +53,7 @@ async def reply(
             # A message that arrives from now on is not what this reply is about.
             answered = await get_last_message(user.id, MessageRole.user, session)
             answered_id = answered and answered.id
+            reason = answered and row(answered)
             failure = None
             try:
                 content = await generate_response(await build_history(user, storage), user, session)
@@ -75,7 +77,7 @@ async def reply(
                 await bot.send_message(chat_id=chat_id, text=failure)
                 return
 
-            await process_response(content, bot, session, user, storage, answered_id)
+            await process_response(content, bot, session, user, storage, reason)
 
             answered = await session.scalar(select(Message).where(Message.id == answered_id))
             if answered:

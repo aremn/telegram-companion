@@ -10,12 +10,13 @@ down_revision = "0003"
 
 def upgrade() -> None:
     op.add_column("messages", sa.Column("chat_id", sa.BigInteger(), nullable=True))
-    # The chat of older messages is known only for people who never moved the bot to a group.
+    # Older messages of people may come from any group. The bot itself wrote to the private chat,
+    # unless another chat was set.
     op.execute(
         """
         UPDATE messages SET chat_id = users.telegram_id
         FROM users
-        WHERE users.id = messages.user_id AND NOT EXISTS (
+        WHERE users.id = messages.user_id AND messages.role = 'assistant' AND NOT EXISTS (
             SELECT 1 FROM user_preferences
             WHERE user_preferences.user_id = users.id AND key = 'last_chat_id'
         )

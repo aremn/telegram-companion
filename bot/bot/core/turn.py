@@ -5,7 +5,7 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramMigrateToChat
 from aiogram.types import Message as TelegramMessage
 from aiogram.types import ReplyParameters
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.bot.core.messaging import (
@@ -15,13 +15,19 @@ from bot.bot.core.messaging import (
     save_message,
 )
 from bot.bot.prefs import LAST_CHAT_ID_KEY
-from shared.models import Message, MessageRole, User
+from shared.models import Message, MessageRole, Task, User
 from shared.storage import Storage
 from shared.user_state import set_user_preference
 
 
 class ConversationGone(Exception):
     """The user cleared the memory or edited the message while the bot was answering it."""
+
+
+def row(reason: Message | Task) -> Select[tuple[int]]:
+    """Finds the message or the task the bot acts on, as long as it exists."""
+    model = type(reason)
+    return select(model.id).where(model.id == reason.id)
 
 
 @dataclass
@@ -33,15 +39,12 @@ class Turn:
     user: User
     storage: Storage
     chat_id: int
-    answered_id: int | None
-    """The message of the user the bot answers. None if it opens the conversation itself."""
+    reason: Select[tuple[int]] | None
+    """The message the bot answers or the task it does. None if it opens the conversation itself."""
 
     async def check(self) -> None:
         """Waiting and drawing take a while, and then nothing old may be sent or remembered."""
-        if self.answered_id is None:
-            return
-        found = select(Message.id).where(Message.id == self.answered_id)
-        if await self.session.scalar(found) is None:
+        if self.reason is not None and await self.session.scalar(self.reason) is None:
             raise ConversationGone
 
     async def say(self, text: str, reply_to: int | None = None) -> None:
@@ -64,6 +67,11 @@ class Turn:
         await self.save(sent)
 
     async def save(self, sent: TelegramMessage) -> None:
+        # The memory may have been cleared while Telegram was sending. A later clearing waits for
+        # this lock, so that it removes this message too.
+        user = select(User.id).where(User.id == self.user.id)
+        await self.session.execute(user.with_for_update(read=True, key_share=True))
+        await self.check()
         await save_message(
             self.user, sent, self.session, self.storage, self.bot, role=MessageRole.assistant
         )

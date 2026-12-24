@@ -5,17 +5,23 @@ import os
 import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from aiogram.types import Chat, Message
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from bot.bot import task_worker
 from bot.bot.core.messaging import save_message
+from bot.bot.core.reset import wipe_user_conversation_state
+from bot.bot.core.turn import Turn, row
 from bot.bot.task_worker import claim_task, process_pending_tasks
 from bot.bot.worker import claim_users
+from bot.llm.response_model import Response
 from shared.models import Base, MessageRole, Task, TaskStatus, User
+from shared.models import Message as SavedMessage
+from tests.conftest import FakeBot, FakeStorage
 
 NOW = 1_000_000
 
@@ -149,3 +155,48 @@ async def test_failed_task_does_not_stop_the_others(pool, monkeypatch):
 pytestmark = pytest.mark.skipif(
     "TEST_DATABASE_URL" not in os.environ, reason="set TEST_DATABASE_URL to a PostgreSQL database"
 )
+
+
+@with_database
+async def test_a_task_is_done_after_an_edit_but_not_after_the_memory_is_cleared(pool, monkeypatch):
+    await add_tasks(pool, 2)
+    bot, edited = FakeBot(), False
+
+    async def generate(**_):
+        nonlocal edited
+        async with pool.begin() as session:
+            if edited:
+                await wipe_user_conversation_state(session, await session.scalar(select(User)))
+            else:
+                await session.execute(delete(SavedMessage))
+                edited = True
+        return Response(actions=[{"type": "answer_text", "text": "reminder"}])
+
+    async with pool.begin() as session:
+        await receive(session, await session.scalar(select(User.id)))
+    monkeypatch.setattr(task_worker, "generate_response", generate)
+    monkeypatch.setattr(task_worker, "build_history", AsyncMock(return_value=[]))
+    await process_pending_tasks(bot, pool, FakeStorage())
+    assert bot.sent == [("send_message", "reminder")]
+
+
+@with_database
+async def test_clearing_waits_for_the_message_that_is_being_saved(pool, _):
+    [user_id] = await add_users(pool, 1)
+    async with pool.begin() as session:
+        await receive(session, user_id)
+
+    async def clear():
+        async with pool.begin() as session:
+            await wipe_user_conversation_state(session, await session.get_one(User, user_id))
+
+    async with pool.begin() as session:
+        user = await session.get_one(User, user_id)
+        said = await session.scalar(select(SavedMessage))
+        await Turn(FakeBot(), session, user, FakeStorage(), 1, row(said)).say("reply")
+        clearing = asyncio.create_task(clear())
+        await asyncio.sleep(0.3)
+        assert not clearing.done()
+    await clearing
+    async with pool() as session:
+        assert await session.scalar(select(SavedMessage)) is None

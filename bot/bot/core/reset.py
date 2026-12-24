@@ -19,10 +19,16 @@ from shared.storage import Storage
 from shared.user_state import is_internal_preference
 
 
+async def lock_history(session: AsyncSession, user: User) -> None:
+    """Wait for messages that are being saved. Without it a DELETE would not see them."""
+    await session.execute(select(User.id).where(User.id == user.id).with_for_update())
+
+
 async def wipe_user_conversation_state(
     session: AsyncSession, user: User, *, bot_id: int | None = None
 ) -> None:
     """Forget the conversation with a user. The files are those of this bot unless another is given."""
+    await lock_history(session, user)
     for model in (Message, PersonaState, UserQuest, Task, UserMute):
         await session.execute(delete(model).where(model.user_id == user.id))
     user.processing_started_at_ts = None

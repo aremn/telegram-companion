@@ -186,7 +186,7 @@ def save_photo(directory: Path, name: str, content: bytes, *, replace: bool) -> 
     source = Path(name)
     stamp = "" if replace else datetime.now(tz=UTC).strftime("_%Y%m%d_%H%M%S")
     target = directory / f"{source.stem}{stamp}{source.suffix.lower()}"
-    unfinished = target.with_suffix(".part")
+    unfinished = target.with_name(f"{target.name}.part")
     unfinished.write_bytes(content)
     unfinished.replace(target)
     if replace:
