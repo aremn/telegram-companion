@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bot.llm.activity import format_activity_context, load_latest_activity
+from bot.llm.activity import current_activity
 from bot.llm.memory import load_episodes, load_memories, load_user_profile
 from shared.models import PersonaState, User
 from shared.persona import build_persona_rules_text, load_persona_profile
@@ -134,6 +134,6 @@ async def _user_context(user: User, preferences: dict[str, str], session: AsyncS
             "stage": state.relationship_stage.value,
         },
         "your_recent_episodes": load_episodes(user.id)[-3:],
-        "your_activity_now": format_activity_context(load_latest_activity(user.id)),
+        "your_activity_now": current_activity(user.id, now),
     }
     return json.dumps(context, ensure_ascii=False)

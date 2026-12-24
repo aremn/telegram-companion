@@ -9,8 +9,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from bot.llm.activity import Activity, Episode, generate_activity, last_episode
 from bot.llm.memory import add_episode
-from bot.llm.persona_activity import ActivityState, generate_activity_state
 from shared.models import Message, MessageRole, PersonaState, Task, TaskStatus, User
 from shared.persona import load_persona_profile
 from shared.user_state import get_user_preferences
@@ -48,13 +48,9 @@ def _is_over(user_id: int, updated_ts: int, now: datetime) -> bool:
 
 async def update_activity(session: AsyncSession, user_id: int, now: datetime) -> None:
     user = await session.get_one(User, user_id)
+    persona = load_persona_profile(await get_user_preferences(session, user_id))
+    activity = await generate_activity(now, user.timezone, persona, last_episode(user_id))
     state = await session.scalar(select(PersonaState).where(PersonaState.user_id == user_id))
-    activity = await generate_activity_state(
-        current_time=now,
-        user_timezone=user.timezone,
-        previous_state=_previous(state) if state else None,
-        persona_profile=load_persona_profile(await get_user_preferences(session, user_id)),
-    )
     if state is None:
         state = PersonaState(user_id=user_id)
         session.add(state)
@@ -76,16 +72,8 @@ async def update_activity(session: AsyncSession, user_id: int, now: datetime) ->
             )
         )
     await session.commit()
-    add_episode(user_id, {"ts": now.isoformat(), **activity.model_dump()})
+    add_episode(user_id, Episode(ts=now, **activity.model_dump()).model_dump(mode="json"))
     logger.info("User %s: the persona is now busy with %s", user_id, activity.activity)
-
-
-def _previous(state: PersonaState) -> ActivityState:
-    return ActivityState(
-        activity=state.mood_reason or "ничего особенного",
-        busy_level=state.energy_level,
-        status_note=state.last_day_summary or "без деталей",
-    )
 
 
 def next_ping(busy_level: int, timezone: str, now: datetime) -> datetime | None:
@@ -97,7 +85,7 @@ def next_ping(busy_level: int, timezone: str, now: datetime) -> datetime | None:
     return moment if moment.astimezone(ZoneInfo(timezone)).hour in PING_HOURS else None
 
 
-def _ping_prompt(activity: ActivityState) -> str:
+def _ping_prompt(activity: Activity) -> str:
     return (
         "Короткий живой пинг без повода (1 сообщение). "
         "Начни с вопроса как дела и чем он сейчас занят. "

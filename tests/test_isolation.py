@@ -1,6 +1,5 @@
 """One user's conversation must not affect another user."""
 
-import json
 from datetime import UTC, datetime
 
 import pytest
@@ -10,8 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from bot.bot import persona_worker
 from bot.bot.core.actions import process_action
 from bot.llm import memory
-from bot.llm.activity import load_latest_activity
-from bot.llm.persona_activity import ActivityState
+from bot.llm.activity import Activity, current_activity
 from bot.llm.response_model import (
     ActionRememberEvent,
     ActionRememberFact,
@@ -56,16 +54,9 @@ async def test_model_cannot_change_internal_preferences(session, user, key, stor
     assert await get_user_preferences(session, user.id) == ({key: "42"} if stored else {})
 
 
-def test_activity_belongs_to_one_user(tmp_path):
-    entry = {"ts": datetime.now(UTC).isoformat(), "activity": "reading", "busy_level": 2}
-    (tmp_path / "2.json").write_text(json.dumps([entry]), encoding="utf-8")
-    assert load_latest_activity(1, tmp_path) is None
-    assert load_latest_activity(2, tmp_path).activity == "reading"
-
-
 async def test_persona_state_is_created_after_a_reset(session, user, tmp_path, monkeypatch):
-    async def generate(**_):
-        return ActivityState(
+    async def generate(*_):
+        return Activity(
             activity="reading",
             busy_level=2,
             status_note="",
@@ -75,11 +66,13 @@ async def test_persona_state_is_created_after_a_reset(session, user, tmp_path, m
             people=[],
         )
 
-    monkeypatch.setattr(persona_worker, "generate_activity_state", generate)
+    monkeypatch.setattr(persona_worker, "generate_activity", generate)
     monkeypatch.setattr(memory, "EPISODES_DIR", tmp_path)
-    await persona_worker.update_activity(session, user.id, datetime.now(UTC))
+    now = datetime.now(UTC)
+    await persona_worker.update_activity(session, user.id, now)
     assert (await session.scalar(select(PersonaState))).mood_reason == "reading"
-    assert memory.load_episodes(user.id)[0]["activity"] == "reading"
+    assert current_activity(user.id, now).startswith("reading")
+    assert current_activity(user.id + 1, now) is None
 
 
 async def test_what_the_user_told_is_in_the_next_prompt(session, user, tmp_path, monkeypatch):

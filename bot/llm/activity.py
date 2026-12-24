@@ -1,108 +1,94 @@
-from __future__ import annotations
+"""What the persona is doing. Its newest episode is the current activity until it is too old."""
 
-import json
-from dataclasses import dataclass
-from datetime import datetime
-from pathlib import Path
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
-from shared.instance_paths import episodes_dir
+from google.genai import types
+from pydantic import BaseModel, Field
 
-_EPISODES_DIR = episodes_dir()
+from bot.llm.clients import genai_client
+from bot.llm.gemini import raise_if_blocked
+from bot.llm.memory import load_episodes
+from bot.llm.models import CHAT_MODEL
+from shared.persona import PersonaProfile, format_persona_identity
+
+# Longer than any activity lasts. Nobody updates it while the user is silent for days.
+CURRENT_FOR = timedelta(hours=5)
 
 
-@dataclass(frozen=True)
-class ActivityEntry:
+class Activity(BaseModel):
+    activity: str = Field(description="Что именно делаю сейчас, одной короткой фразой.")
+    busy_level: int = Field(description="1 = почти свободна, 10 = завал, отвечаю на бегу.")
+    status_note: str = Field(
+        description="1-2 предложения: контекст, почему этим занялась, сколько займет, что дальше."
+    )
+    mini_goal: str = Field(description="Что хочу успеть за 1-2 часа.")
+    emotion_nuance: str = Field(description="Настроение одним словом или фразой.")
+    place: str = Field(description="Где я физически: квартира, кухня, улица, метро, кафе.")
+    people: list[str] = Field(description="С кем я: до 3 имен или ролей. Пусто, если одна.")
+
+
+class Episode(Activity):
     ts: datetime
-    activity: str
-    busy_level: int | None
-    status_note: str | None
-    mini_goal: str | None
-    emotion_nuance: str | None
-    place: str | None
-    people: list[str]
 
 
-def _parse_activity_entry(raw: dict) -> ActivityEntry | None:
-    ts_raw = raw.get("ts")
-    if not isinstance(ts_raw, str):
+def last_episode(user_id: int) -> Episode | None:
+    episodes = load_episodes(user_id)
+    return Episode.model_validate(episodes[-1]) if episodes else None
+
+
+def current_activity(user_id: int, now: datetime) -> str | None:
+    episode = last_episode(user_id)
+    if episode is None or now - episode.ts > CURRENT_FOR:
         return None
+    return f"{episode.activity}. {episode.status_note} Занятость: {episode.busy_level}/10."
 
-    try:
-        ts = datetime.fromisoformat(ts_raw)
-    except ValueError:
-        return None
 
-    activity = raw.get("activity")
-    if not isinstance(activity, str) or not activity.strip():
-        return None
-
-    busy_level = raw.get("busy_level")
-    if isinstance(busy_level, int):
-        busy = busy_level
-    elif isinstance(busy_level, str) and busy_level.isdigit():
-        busy = int(busy_level)
-    else:
-        busy = None
-
-    people_raw = raw.get("people")
-    people = people_raw if isinstance(people_raw, list) else []
-
-    return ActivityEntry(
-        ts=ts,
-        activity=activity.strip(),
-        busy_level=busy,
-        status_note=_clean_optional_text(raw.get("status_note")),
-        mini_goal=_clean_optional_text(raw.get("mini_goal")),
-        emotion_nuance=_clean_optional_text(raw.get("emotion_nuance")),
-        place=_clean_optional_text(raw.get("place")),
-        people=people,
+async def generate_activity(
+    now: datetime, timezone: str, persona: PersonaProfile, previous: Episode | None
+) -> Activity:
+    response = await genai_client.aio.models.generate_content(
+        model=CHAT_MODEL,
+        contents=_prompt(now, timezone, persona, previous),
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json", response_schema=Activity, temperature=0.8
+        ),
     )
+    raise_if_blocked(response)
+    return Activity.model_validate_json(response.text or "")
 
 
-def _clean_optional_text(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    trimmed = value.strip()
-    return trimmed or None
+def _prompt(now: datetime, timezone: str, persona: PersonaProfile, previous: Episode | None) -> str:
+    return f"""{format_persona_identity(persona)} Определи, чем ты ЗАНЯТА прямо сейчас, как реальный человек.
+
+КОНТЕКСТ:
+- Текущее время: {now.astimezone(ZoneInfo(timezone)):%H:%M, %A}
+- Timezone: {timezone}
+{_previous(previous, now) if previous else ""}
+Требования:
+- Дела должны быть бытовыми: уборка, готовка, учеба/работа, дорога, магазин, встреча с кем-то, спорт, сон, прокрастинация в телефоне.
+- Учитывай время суток (ночью скорее сплю/еду домой, утром собираюсь, днем могу работать/учиться, вечером встречаться или заниматься домом).
+- Если тема сна уместна, формулируй как "пытаюсь уснуть/сонная/лежу в кровати", но не говори что ты спишь или в глубоком сне (ты отвечаешь на сообщения).
+- Если логично, продолжай предыдущее занятие. Если сменилось место/занятие, объясни это в status_note (почему и как).
+- Не делай резких скачков между локациями/делами в течение 1-2 часов.
+- Добавь реалистичности: могу отвлечься на сериальчик, переписку, музыку, кофе.
+- День недели/время упоминай только если это реально нужно по смыслу, не как наполнитель.
+
+Примеры:
+- Утро будня: {{"activity": "ставлю кофе и разбираю посуду", "busy_level": 4, "status_note": "проснулась полчаса назад, готовлюсь к учебе, отвечаю на пары сообщений", "mini_goal": "дочистить кухню и сесть за конспект", "emotion_nuance": "сонная, но собранная", "place": "кухня", "people": []}}
+- Вечер: {{"activity": "собираюсь выйти к подруге", "busy_level": 7, "status_note": "помыть голову и накраситься, хочу успеть к 20:00", "mini_goal": "успеть вызвать такси за 15 минут", "emotion_nuance": "предвкушение", "place": "ванная", "people": ["подруга Алина"]}}
+- Ночь: {{"activity": "залипаю в телефоне в кровати", "busy_level": 2, "status_note": "не могу уснуть, смотрю тикток, скоро отрублюсь", "mini_goal": "через 20 минут закрыть телефон", "emotion_nuance": "расслабленная", "place": "кровать", "people": []}}"""
 
 
-def load_latest_activity(user_id: int, directory: Path = _EPISODES_DIR) -> ActivityEntry | None:
-    try:
-        payload = json.loads((directory / f"{user_id}.json").read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    entries = [entry for item in payload if (entry := _parse_activity_entry(item))]
-    return max(entries, key=lambda entry: entry.ts, default=None)
-
-
-def build_activity_message(entry: ActivityEntry | None) -> str:
-    if not entry:
-        return ""
-
-    parts: list[str] = [entry.activity.rstrip(".")]
-    if entry.status_note:
-        sentence = entry.status_note.split(".")[0].strip()
-        if sentence:
-            parts.append(sentence)
-
-    message = ". ".join(parts).strip()
-    if message and not message.endswith("."):
-        message = f"{message}."
-    return message
-
-
-def format_activity_context(entry: ActivityEntry | None) -> str:
-    if not entry:
-        return "\u0422\u0435\u043a\u0443\u0449\u0435\u0435 \u0434\u0435\u043b\u043e: \u043d\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043d\u043e."
-
-    busy_level = (
-        entry.busy_level
-        if entry.busy_level is not None
-        else "\u043d\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043d\u043e"
-    )
-    context = entry.status_note or "\u043d\u0435\u0442 \u0434\u0430\u043d\u043d\u044b\u0445"
-    return (
-        f"\u0422\u0435\u043a\u0443\u0449\u0435\u0435 \u0434\u0435\u043b\u043e: {entry.activity}\n"
-        f"\u041a\u043e\u043d\u0442\u0435\u043a\u0441\u0442: {context}\n"
-        f"\u0417\u0430\u043d\u044f\u0442\u043e\u0441\u0442\u044c: {busy_level}/10"
-    )
+def _previous(episode: Episode, now: datetime) -> str:
+    hours = round((now - episode.ts) / timedelta(hours=1))
+    return f"""
+Предыдущее занятие (началось {hours} ч назад):
+- Чем была занята: {episode.activity}
+- Занятость: {episode.busy_level}/10
+- Контекст: {episode.status_note}
+- Цель: {episode.mini_goal}
+- Настроение: {episode.emotion_nuance}
+- Где: {episode.place}
+- С кем: {", ".join(episode.people) or "одна"}
+"""

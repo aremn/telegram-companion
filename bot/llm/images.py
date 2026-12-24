@@ -1,8 +1,10 @@
 """Photos of the persona and other pictures."""
 
+from datetime import UTC, datetime
+
 from google.genai import types
 
-from bot.llm.activity import build_activity_message, load_latest_activity
+from bot.llm.activity import current_activity
 from bot.llm.clients import genai_client
 from bot.llm.gemini import SAFETY_SETTINGS_TO_DISABLE_FILTERS, raise_if_blocked
 from bot.llm.models import IMAGE_MODEL
@@ -27,7 +29,7 @@ async def generate_photo(
 ) -> bytes:
     """A photo of the persona. The messages hold photos of the user that the request refers to."""
     prompt = f"{request}\n\n{STYLE}"
-    if activity := build_activity_message(load_latest_activity(user_id)):
+    if activity := current_activity(user_id, datetime.now(UTC)):
         prompt += f"\n\nWhere the request leaves a choice, match the current activity: {activity}"
     return await _generate(
         [
