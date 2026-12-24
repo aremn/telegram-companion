@@ -33,11 +33,11 @@ async def send_voice(turn: Turn, action: ActionAnswerVoice) -> None:
     voice = await _generated(
         turn,
         action,
-        generate_voice(action.text, action.style_prompt),
+        generate_voice(action.text, action.tone),
         Lexicon.VOICE_GENERATION_FAILED_MESSAGE,
     )
     if voice:
-        file = _file(turn, "voice", "ogg", voice.audio_bytes)
+        file = _file(turn, "voice", "ogg", voice)
         await turn.send(turn.bot.send_voice, action.reply_to_message_id, voice=file)
 
 

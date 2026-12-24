@@ -13,10 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bot.bot.core.actions import process_response
 from bot.bot.core.messaging import _resolve_chat_id_from_prefs
-from bot.bot.core.relationship import (
-    send_achievement_notifications,
-    update_relationship_after_response,
-)
+from bot.bot.core.relationship import update_relationship
 from bot.bot.self_chat.bridge import (
     reset_self_chat_user_in_other_bot_db,
     write_message_to_other_bot_db,
@@ -306,24 +303,7 @@ async def _process_user(user: User, bot: Bot, session: AsyncSession, storage: St
         await session.commit()
         return
 
-    try:
-        completed_quests = await update_relationship_after_response(
-            user=user,
-            last_user_message=last_user_msg,
-            response=response,
-            session=session,
-        )
-        if completed_quests:
-            await send_achievement_notifications(
-                bot=bot,
-                chat_id=chat_id,
-                completed_quests=completed_quests,
-                session=session,
-            )
-    except Exception as exc:
-        logger.error(
-            "Self-chat relationship update failed for user %s: %s", user_id, exc, exc_info=True
-        )
+    await update_relationship(bot, chat_id, user, last_user_msg, response, session)
 
     answer_texts = [
         action.text.strip()

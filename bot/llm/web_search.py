@@ -1,13 +1,12 @@
 from google.genai.types import GenerateContentConfig, GoogleSearch, Tool
 
 from bot.llm.clients import genai_client
-
-SEARCH_MODEL = "gemini-3-flash-preview"
+from bot.llm.models import CHAT_MODEL
 
 
 async def search_web(query: str) -> str:
     response = await genai_client.aio.models.generate_content(
-        model=SEARCH_MODEL,
+        model=CHAT_MODEL,
         contents=query,
         config=GenerateContentConfig(
             system_instruction="Search the web and answer with short facts and their dates.",

@@ -100,7 +100,7 @@ async def test_text_is_sent_and_saved_and_blank_text_is_skipped(chat):
 @pytest.mark.parametrize(
     ("action", "generator", "result", "method"),
     [
-        (VOICE, "generate_voice", SimpleNamespace(audio_bytes=b"v"), "send_voice"),
+        (VOICE, "generate_voice", b"v", "send_voice"),
         (PICTURE, "generate_picture", b"p", "send_photo"),
         (VIDEO, "generate_video_note", b"n", "send_video_note"),
         (SELFIE, "generate_photo", b"p", "send_photo"),

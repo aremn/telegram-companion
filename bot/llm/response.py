@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot.llm.agent_log import log_agent_event
 from bot.llm.clients import genai_client
 from bot.llm.gemini import SAFETY_SETTINGS_TO_DISABLE_FILTERS, raise_if_blocked, write_debug_payload
+from bot.llm.models import CHAT_MODEL
 from bot.llm.planning import ensure_required_tools, merge_tools, plan_agent_tools, tool_key
 from bot.llm.response_model import (
     Response,
@@ -22,9 +23,6 @@ from shared.persona import (
 from shared.user_state import get_user_preferences
 
 logger = logging.getLogger(__name__)
-
-
-RESPONSE_MODEL = "gemini-3-flash-preview"
 
 
 def _tool_call_text(tool: Tool) -> str:
@@ -184,13 +182,13 @@ set_preference, update_location.
             response_schema=ResponseStep,
             thinking_config=genai.types.ThinkingConfig(thinking_budget=1024),
         )
-        logger.info("Sending request to Gemini API (model=%s)...", RESPONSE_MODEL)
+        logger.info("Sending request to Gemini API (model=%s)...", CHAT_MODEL)
         response = await genai_client.aio.models.generate_content(
             config=generation_config,
-            model=RESPONSE_MODEL,
+            model=CHAT_MODEL,
             contents=current_messages,
         )
-        logger.info("Received response from Gemini API (model=%s)", RESPONSE_MODEL)
+        logger.info("Received response from Gemini API (model=%s)", CHAT_MODEL)
 
         raise_if_blocked(response)
         write_debug_payload(

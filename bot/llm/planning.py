@@ -1,10 +1,11 @@
-import logging
 from collections.abc import Sequence
 
 from google.genai import types as genai_types
 from pydantic import BaseModel, ConfigDict, Field
 
 from bot.llm.clients import genai_client
+from bot.llm.gemini import raise_if_blocked
+from bot.llm.models import ANALYSIS_MODEL
 from bot.llm.response_model import (
     Tool,
     ToolPersonaRules,
@@ -19,8 +20,6 @@ from shared.persona import (
     PersonaProfile,
     format_persona_name,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class AgentPlan(BaseModel):
@@ -109,19 +108,14 @@ async def plan_agent_tools(
 Верни JSON:
 {{"goal": "...", "reasoning_summary": "...", "tools": [{{"type": "...", ...}}]}}
 """
-    try:
-        response = await genai_client.aio.models.generate_content(
-            model="gemini-2.0-flash",
-            contents=prompt,
-            config=genai_types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=AgentPlan,
-                temperature=0.2,
-            ),
-        )
-        if not response.text:
-            return AgentPlan(goal="", reasoning_summary="", tools=[])
-        return AgentPlan.model_validate_json(response.text)
-    except Exception as exc:
-        logger.error("Agent planning failed: %s", exc, exc_info=True)
-        return AgentPlan(goal="", reasoning_summary="", tools=[])
+    response = await genai_client.aio.models.generate_content(
+        model=ANALYSIS_MODEL,
+        contents=prompt,
+        config=genai_types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=AgentPlan,
+            temperature=0.2,
+        ),
+    )
+    raise_if_blocked(response)
+    return AgentPlan.model_validate_json(response.text or "")

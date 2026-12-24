@@ -7,6 +7,7 @@ from google.genai import types as genai_types
 from pydantic import BaseModel, ConfigDict, Field
 
 from bot.llm.clients import genai_client
+from bot.llm.models import CHAT_MODEL
 from shared.persona import (
     PersonaProfile,
     format_persona_identity,
@@ -106,7 +107,7 @@ async def generate_activity_state(
             """
 
     response = await genai_client.aio.models.generate_content(
-        model="gemini-3-flash-preview",
+        model=CHAT_MODEL,
         contents=prompt,
         config=genai_types.GenerateContentConfig(
             response_mime_type="application/json",

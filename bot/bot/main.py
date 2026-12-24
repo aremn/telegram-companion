@@ -18,6 +18,7 @@ from bot.bot.persona_worker import start_persona_worker
 from bot.bot.self_chat.worker import start_self_chat_worker
 from bot.bot.task_worker import start_task_worker
 from bot.bot.worker import process_generation_tasks
+from bot.llm.models import check_models
 from shared.config import config
 from shared.db import async_engine_kwargs
 from shared.sqlite_pragmas import configure_sqlite_pragmas_for_engine
@@ -49,6 +50,7 @@ def _prepare_paths() -> str:
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    await check_models()
 
     database_url = _prepare_paths()
     engine = create_async_engine(database_url, **async_engine_kwargs(database_url))

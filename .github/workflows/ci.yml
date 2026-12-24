@@ -24,4 +24,9 @@ jobs:
       - run: uv sync --locked --extra bot --extra admin --extra migrations --extra dev
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync alembic upgrade head && uv run --no-sync alembic check
+        env:
+          DB_URL: ${{ env.TEST_DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: "1:test"
+          GEMINI_API_KEY: test
       - run: uv run --no-sync pytest -q

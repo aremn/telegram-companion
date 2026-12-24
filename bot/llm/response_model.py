@@ -18,9 +18,10 @@ class ActionAnswerVoice(BaseModel):
     text: str = Field(
         description="Exact script for the voice message. Should already include fillers, pauses, etc."
     )
-    style_prompt: str | None = Field(
-        default=None,
-        description="Optional extra instructions about tone, pacing, breathing, background noise, etc.",
+    tone: str = Field(
+        default="softly, relaxed",
+        max_length=40,
+        description="One to three English words about the tone, such as 'softly, relaxed'.",
     )
     reply_to_message_id: int | None = Field(
         default=None,
@@ -114,7 +115,7 @@ class ActionSendMyVideoNote(BaseModel):
     type: Literal["send_my_video_note"]
     prompt: str = Field(
         description=(
-            "Detailed english prompt for a 5-second Veo video. "
+            "Detailed english prompt for an 8-second video. "
             "Reference photos are used automatically for consistent appearance. "
             "Include camera framing, actions, setting. "
             "MUST describe the character speaking/mouthing the words from 'speech' field."

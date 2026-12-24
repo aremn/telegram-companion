@@ -11,10 +11,7 @@ from bot.bot.core.messaging import (
     _resolve_chat_id_from_prefs,
     get_last_user_message,
 )
-from bot.bot.core.relationship import (
-    send_achievement_notifications,
-    update_relationship_after_response,
-)
+from bot.bot.core.relationship import update_relationship
 from bot.llm import ContentFilterError, generate_response
 from bot.llm.agent_log import log_agent_event
 from bot.llm.preprocessors_genai import build_messages
@@ -88,16 +85,4 @@ async def reply(
 
             await process_response(content, bot, session, user, storage)
 
-            completed_quests = await update_relationship_after_response(
-                user=user,
-                last_user_message=last_message,
-                response=content,
-                session=session,
-            )
-            if completed_quests:
-                await send_achievement_notifications(
-                    bot=bot,
-                    chat_id=chat_id,
-                    completed_quests=completed_quests,
-                    session=session,
-                )
+            await update_relationship(bot, chat_id, user, last_message, content, session)

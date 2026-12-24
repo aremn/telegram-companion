@@ -1,23 +1,20 @@
 import asyncio
+import base64
 import logging
 import mimetypes
 import subprocess
 import tempfile
 from pathlib import Path
 
-from google import genai
-
 from bot.llm.clients import genai_client
 from bot.llm.gemini import DEBUG_DIR
+from bot.llm.models import VIDEO_MODEL
 from bot.llm.reference_photos import get_reference_photo_paths
 
 logger = logging.getLogger(__name__)
 
 
-VIDEO_MODEL = "veo-3.1-generate-preview"
-
-
-VIDEO_POLL_INTERVAL_SECONDS = 10.0
+MAX_REFERENCE_IMAGES = 3  # the limit for one person
 
 
 VIDEO_NOTE_SIZE = 384
@@ -31,76 +28,15 @@ def _guess_image_mime_type(path: Path) -> str:
     return mime_type or "image/jpeg"
 
 
-async def _build_video_reference_images() -> list[genai.types.VideoGenerationReferenceImage]:
-    paths = get_reference_photo_paths()[:3]
-    references: list[genai.types.VideoGenerationReferenceImage] = []
-
-    for path in paths:
-        try:
-            data = await asyncio.to_thread(path.read_bytes)
-        except OSError as exc:
-            logger.warning("Failed to read reference photo %s: %s", path, exc)
-            continue
-
-        references.append(
-            genai.types.VideoGenerationReferenceImage(
-                image=genai.types.Image(
-                    image_bytes=data,
-                    mime_type=_guess_image_mime_type(path),
-                ),
-                reference_type=genai.types.VideoGenerationReferenceType.ASSET,
-            )
-        )
-
-    return references
-
-
-async def _poll_veo_operation(operation: genai.types.GenerateVideosOperation):
-    while True:
-        operation = await genai_client.aio.operations.get(operation)
-        logger.info("Veo operation done=%s", operation.done)
-
-        if operation.done:
-            logger.info(
-                "Veo operation completed. response=%s, error=%s",
-                operation.response,
-                getattr(operation, "error", None),
-            )
-            return operation
-
-        await asyncio.sleep(VIDEO_POLL_INTERVAL_SECONDS)
-
-
-async def _download_veo_video_bytes(operation: genai.types.GenerateVideosOperation) -> bytes:
-    logger.info(
-        "Veo download: response=%s, generated_videos=%s",
-        operation.response,
-        operation.response.generated_videos if operation.response else None,
-    )
-
-    if not operation.response or not operation.response.generated_videos:
-        raise RuntimeError("No videos in Veo response")
-
-    generated_video = operation.response.generated_videos[0]
-    video = generated_video.video
-
-    if video is None:
-        raise RuntimeError("No video in Veo response")
-
-    logger.info(
-        "Veo video object: uri=%s, video_bytes=%s",
-        video.uri,
-        "present" if video.video_bytes else "None",
-    )
-
-    if video.video_bytes:
-        return video.video_bytes
-
-    downloaded = await genai_client.aio.files.download(file=video)
-    if isinstance(downloaded, bytes):
-        return downloaded
-
-    raise RuntimeError(f"Unexpected download result type: {type(downloaded)}")
+async def _reference_images() -> list[dict[str, str]]:
+    return [
+        {
+            "type": "image",
+            "data": base64.b64encode(await asyncio.to_thread(path.read_bytes)).decode(),
+            "mime_type": _guess_image_mime_type(path),
+        }
+        for path in get_reference_photo_paths()[:MAX_REFERENCE_IMAGES]
+    ]
 
 
 async def _convert_to_video_note(video_bytes: bytes) -> bytes:
@@ -170,16 +106,10 @@ async def _convert_to_video_note(video_bytes: bytes) -> bytes:
 
 async def generate_reference_video(prompt: str, speech: str | None = None) -> bytes:
     logger.info(
-        "Generating Veo video. prompt_len=%d, speech=%s",
+        "Generating a video. prompt_len=%d, speech=%s",
         len(prompt),
         speech[:50] if speech else None,
     )
-
-    reference_images = await _build_video_reference_images()
-    if reference_images:
-        logger.info("Using %d reference images for Veo", len(reference_images))
-    else:
-        logger.warning("No reference images found, generating video without references")
 
     composition_prefix = (
         "Extreme Close-up Selfie POV: A candid video message recorded on a smartphone front camera. "
@@ -194,35 +124,31 @@ async def generate_reference_video(prompt: str, speech: str | None = None) -> by
         "No professional makeup, casual home clothes. "
     )
 
-    negative_prompt = (
-        "holding a phone, cellphone in hand, camera in reflection, third person view, "
-        "professional lighting, tripod, stable camera, looking away, phone screen visible, multiple phones"
+    avoid = (
+        "Do not show a phone, a phone screen or a reflection of the camera. "
+        "No third person view, professional lighting, tripod or stable camera. "
+        "She does not look away. "
     )
+    speech_instruction = f'She says, "{speech}" ' if speech else ""
 
-    if speech:
-        speech_instruction = f'She says, "{speech}" '
-        full_prompt = composition_prefix + speech_instruction + prompt
-    else:
-        full_prompt = composition_prefix + prompt
-
-    operation = await genai_client.aio.models.generate_videos(
+    interaction = await genai_client.aio.interactions.create(
         model=VIDEO_MODEL,
-        prompt=full_prompt,
-        config=genai.types.GenerateVideosConfig(
-            aspect_ratio="16:9",
-            number_of_videos=1,
-            duration_seconds=VIDEO_NOTE_DURATION_SECONDS,
-            reference_images=reference_images if reference_images else None,
-            negative_prompt=negative_prompt,
-        ),
+        input=[
+            *await _reference_images(),
+            {"type": "text", "text": composition_prefix + avoid + speech_instruction + prompt},
+        ],
+        response_format={
+            "type": "video",
+            "duration": f"{VIDEO_NOTE_DURATION_SECONDS}s",
+            "aspect_ratio": "16:9",
+            "resolution": "720p",
+        },
+        store=False,
     )
-
-    logger.info("Veo operation started: %s", operation.name)
-
-    completed_operation = await _poll_veo_operation(operation)
-    video_bytes = await _download_veo_video_bytes(completed_operation)
-    logger.info("Downloaded Veo video: %d bytes", len(video_bytes))
-
+    if interaction.output_video is None:
+        raise RuntimeError(f"The model returned no video (status={interaction.status})")
+    video_bytes = base64.b64decode(interaction.output_video.data)
+    logger.info("Generated a video: %d bytes", len(video_bytes))
     return video_bytes
 
 

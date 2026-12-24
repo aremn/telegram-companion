@@ -11,6 +11,7 @@ from bot.llm.gemini import (
     raise_if_blocked,
     write_debug_payload,
 )
+from bot.llm.models import IMAGE_MODEL
 from bot.llm.reference_photos import get_reference_photo_contents
 
 logger = logging.getLogger(__name__)
@@ -93,7 +94,7 @@ async def _request_photo_generation(
             image_config=genai.types.ImageConfig(aspect_ratio=aspect_ratio),
             safety_settings=SAFETY_SETTINGS_TO_DISABLE_FILTERS,
         ),
-        model="gemini-3-pro-image-preview",
+        model=IMAGE_MODEL,
         contents=contents,
     )
     write_debug_payload(

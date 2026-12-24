@@ -22,6 +22,7 @@ flowchart LR
 - **Workers claim work atomically.** Two processes that overlap during a restart do not answer the same message or send the same scheduled one twice. Tests run them in parallel on PostgreSQL.
 - **The model cannot change routing.** It may save user preferences, but not the ones that choose the target chat or the files the bot reads.
 - **Memory has layers.** Recent dialogue, saved facts, episodes and a user profile are fetched by tools when the model needs them.
+- **The relationship changes.** After each exchange a small model scores closeness, trust and affection. One message moves a stranger by at most one point up. The scores decide the stage, and each stage unlocks new quests.
 - **Bot-to-bot mode** runs two instances against each other to expose loops and repetition without real users. Only the accounts in `ADMIN_TELEGRAM_IDS` can start it.
 
 Python 3.13, aiogram, SQLAlchemy, PostgreSQL, Alembic, Gemini and Streamlit.
@@ -34,7 +35,9 @@ Copy `.env.example` to `.env` and fill in the bot token, Gemini key, database pa
 docker compose up --build
 ```
 
-Migrations run before the bot starts. The admin panel is at `http://localhost:8501`.
+Migrations run before the bot starts and also add the quests. A database made by an earlier version already has the tables: run `alembic stamp 0001` once, or `alembic stamp 0002` if you had also run `seed_quests.py`.
+
+The bot uses five Gemini models, listed in [`bot/llm/models.py`](bot/llm/models.py). It checks them at startup and does not start if Google has shut one down. The admin panel is at `http://localhost:8501`.
 
 For local development with [uv](https://docs.astral.sh/uv/), set `DB_URL` to your database:
 
@@ -58,5 +61,6 @@ uv run pytest
 ## Limits
 
 - A scheduled message is sent at most once. If the process dies while sending it, it is not repeated.
+- If scoring an exchange fails, the reply is still sent, the error is logged and the scores stay as they were.
 - Personas and prompts are in Russian.
 - The bundled personas are demo characters. They say they are an AI when asked.

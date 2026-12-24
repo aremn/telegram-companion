@@ -13,17 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from telegramify_markdown import customize, markdownify
 
 from bot.bot.core.messaging import save_message
-from bot.bot.core.relationship import (
-    _calculate_relationship_stage,
-    unlock_available_quests,
-)
+from bot.bot.core.relationship import get_persona_state, unlock_quests
 from bot.bot.core.reset import wipe_user_conversation_state
 from bot.bot.lexicon import Lexicon
 from bot.llm.reference_photos import get_reference_photo_paths
 from shared.models import Message as DbMessage
 from shared.models import (
-    Mood,
-    PersonaState,
     Quest,
     QuestStatus,
     RelationshipStage,
@@ -143,42 +138,19 @@ async def clear_memory_command(message: Message, session: AsyncSession):
     await message.answer(markdownify(Lexicon.MEMORY_CLEARED_MESSAGE))
 
 
-def _format_achievements_header(
-    persona_state: PersonaState,
-    completed: int,
-    in_progress: int,
-    available: int,
-    locked: int,
-    total: int,
-) -> str:
-    stage_labels = {
-        RelationshipStage.stranger: "незнакомка",
-        RelationshipStage.acquaintance: "знакомая",
-        RelationshipStage.friend: "подруга",
-        RelationshipStage.close_friend: "близкая подруга",
-        RelationshipStage.romantic: "романтика",
-    }
-    stage = persona_state.relationship_stage
-    stage_label = stage_labels.get(stage, stage.value if stage else "неизвестно")
-
-    lines = [
-        "Отношения:",
-        f"Близость: {persona_state.closeness}",
-        f"Доверие: {persona_state.trust}",
-        f"Симпатия: {persona_state.affection}",
-        f"Стадия: {stage_label}",
-    ]
-
-    if total:
-        lines.append(
-            "Ачивки: "
-            f"{completed}/{total} (готово {completed}, "
-            f"в процессе {in_progress}, доступно {available}, закрыто {locked})"
-        )
-    else:
-        lines.append("Ачивки: 0/0")
-
-    return "\n".join(lines)
+STAGE_LABELS = {
+    RelationshipStage.stranger: "незнакомка",
+    RelationshipStage.acquaintance: "знакомая",
+    RelationshipStage.friend: "подруга",
+    RelationshipStage.close_friend: "близкая подруга",
+    RelationshipStage.romantic: "романтика",
+}
+STATUS_LABELS = {
+    QuestStatus.completed: "ГОТОВО",
+    QuestStatus.in_progress: "В ПРОЦЕССЕ",
+    QuestStatus.available: "ДОСТУПНО",
+    QuestStatus.locked: "ЗАКРЫТО",
+}
 
 
 @router.message(Command("achievements"))
@@ -190,128 +162,30 @@ async def achievements_command(message: Message, session: AsyncSession):
     if not user:
         user = await create_user(message, session)
 
-    persona_state = await session.scalar(
-        select(PersonaState).where(PersonaState.user_id == user.id)
-    )
-    if not persona_state:
-        persona_state = PersonaState(
-            user_id=user.id,
-            current_mood=Mood.neutral,
-            energy_level=5,
-            closeness=5,
-            trust=5,
-            affection=5,
-            relationship_stage=RelationshipStage.stranger,
-        )
-        session.add(persona_state)
-        await session.flush()
-
-    if not persona_state.relationship_stage:
-        persona_state.relationship_stage = _calculate_relationship_stage(
-            persona_state.closeness, persona_state.trust, persona_state.affection
-        )
-        await session.flush()
-
-    await unlock_available_quests(
-        user_id=user.id, current_stage=persona_state.relationship_stage, session=session
-    )
+    state = await get_persona_state(session, user.id)
+    await unlock_quests(session, user.id, state.relationship_stage)
 
     rows = await session.execute(
-        select(Quest, UserQuest)
-        .outerjoin(
-            UserQuest,
-            and_(UserQuest.quest_id == Quest.id, UserQuest.user_id == user.id),
-        )
+        select(Quest, UserQuest.status)
+        .outerjoin(UserQuest, and_(UserQuest.quest_id == Quest.id, UserQuest.user_id == user.id))
         .order_by(Quest.priority.desc(), Quest.id)
     )
-    results = rows.all()
-    if not results:
-        try:
-            from seed_quests import INITIAL_QUESTS
-        except Exception:
-            INITIAL_QUESTS = []
-
-        if not INITIAL_QUESTS:
-            header = _format_achievements_header(persona_state, 0, 0, 0, 0, 0)
-            text = f"{header}\n\nКвесты еще не загружены."
-            await message.answer(markdownify(text))
-            return
-
-        results = [
-            (
-                quest_data,
-                None,
-            )
-            for quest_data in INITIAL_QUESTS
-        ]
-
-    stage_order = [
-        RelationshipStage.stranger,
-        RelationshipStage.acquaintance,
-        RelationshipStage.friend,
-        RelationshipStage.close_friend,
-        RelationshipStage.romantic,
+    quests = [(quest, status or QuestStatus.locked) for quest, status in rows]
+    completed = sum(status == QuestStatus.completed for _, status in quests)
+    lines = [
+        "Отношения:",
+        f"Близость: {state.closeness}",
+        f"Доверие: {state.trust}",
+        f"Симпатия: {state.affection}",
+        f"Стадия: {STAGE_LABELS[state.relationship_stage]}",
+        f"Ачивки: {completed}/{len(quests)}",
+        "",
+        *(
+            f"{STATUS_LABELS[status]}: {quest.achievement_name} - {quest.title}"
+            for quest, status in quests
+        ),
     ]
-    current_stage_index = stage_order.index(persona_state.relationship_stage)
-
-    status_labels = {
-        QuestStatus.completed: "ГОТОВО",
-        QuestStatus.in_progress: "В ПРОЦЕССЕ",
-        QuestStatus.available: "ДОСТУПНО",
-        QuestStatus.locked: "ЗАКРЫТО",
-    }
-
-    completed_count = 0
-    in_progress_count = 0
-    available_count = 0
-    locked_count = 0
-    lines: list[str] = []
-
-    for quest, user_quest in results:
-        if isinstance(quest, dict):
-            quest_name = quest.get("achievement_name", "Без названия")
-            quest_title = quest.get("title", "")
-            required_stage = quest.get("required_stage", RelationshipStage.stranger)
-        else:
-            quest_name = quest.achievement_name
-            quest_title = quest.title
-            required_stage = quest.required_stage
-
-        if user_quest:
-            status = user_quest.status
-        else:
-            required_index = stage_order.index(required_stage)
-            status = (
-                QuestStatus.available
-                if required_index <= current_stage_index
-                else QuestStatus.locked
-            )
-
-        if status == QuestStatus.completed:
-            completed_count += 1
-        elif status == QuestStatus.in_progress:
-            in_progress_count += 1
-        elif status == QuestStatus.available:
-            available_count += 1
-        else:
-            locked_count += 1
-
-        status_label = status_labels.get(status, status.value)
-        if quest_title:
-            lines.append(f"{status_label}: {quest_name} - {quest_title}")
-        else:
-            lines.append(f"{status_label}: {quest_name}")
-
-    header = _format_achievements_header(
-        persona_state,
-        completed_count,
-        in_progress_count,
-        available_count,
-        locked_count,
-        len(lines),
-    )
-    text = f"{header}\n\n" + "\n".join(lines)
-    await message.answer(markdownify(text))
+    await message.answer(markdownify("\n".join(lines)))
 
 
 @router.message(F.text | F.voice | F.photo | F.audio)
