@@ -52,24 +52,27 @@ async def reply(
             await session.refresh(user, attribute_names=["messages"])
             if not user.messages:
                 return
+            failure = None
             try:
                 content = await generate_response(await build_history(user, storage), user, session)
             except Exception as error:
-                logger.exception("No reply for user %s", user.telegram_id)
+                logger.exception("No reply for user %s", user_id)
+                await session.rollback()  # the error may have come from the database
                 blocked = isinstance(error, ContentFilterError)
-                await bot.send_message(
-                    chat_id=chat_id,
-                    text=Lexicon.CONTENT_FILTER_ERROR_MESSAGE
+                failure = (
+                    Lexicon.CONTENT_FILTER_ERROR_MESSAGE
                     if blocked
-                    else Lexicon.UNKNOWN_ERROR_MESSAGE,
+                    else Lexicon.UNKNOWN_ERROR_MESSAGE
                 )
-                return
 
             claim = await session.scalar(
-                select(DbUser.processing_started_at_ts).where(DbUser.id == user.id)
+                select(DbUser.processing_started_at_ts).where(DbUser.id == user_id)
             )
             if claim != claimed_at:
-                logger.info("User %s wrote again or cleared the memory", user.telegram_id)
+                logger.info("User %s wrote again or cleared the memory", user_id)
+                return
+            if failure:
+                await bot.send_message(chat_id=chat_id, text=failure)
                 return
 
             await process_response(content, bot, session, user, storage)

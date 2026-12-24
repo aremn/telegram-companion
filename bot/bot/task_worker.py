@@ -66,6 +66,7 @@ async def _send(
         user = await session.get_one(DbUser, task.user_id)
         if await is_user_muted(session, user.id):
             return TaskStatus.cancelled
+        await session.refresh(user, attribute_names=["messages"])
         messages = await build_history(user, storage)
         messages.append(Content(role="user", parts=[Part(text=f"[INTERNAL TASK] {task.prompt}")]))
         response = await generate_response(messages=messages, user=user, session=session)

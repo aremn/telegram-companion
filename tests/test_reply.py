@@ -51,10 +51,16 @@ async def test_a_failed_reply_is_reported_to_the_user(chat, monkeypatch, outcome
     chat.session.add(
         Message(user_id=chat.user.id, role=MessageRole.user, text="hi", message_telegram_id=1)
     )
+    chat.user.processing_started_at_ts = None  # a newer message took the claim away
     await chat.session.commit()
+    user_id = chat.user.id
+    await reply(chat.bot, pool, None, user_id, 5)
+    assert "send_message" not in dict(chat.bot.sent)
 
-    await reply(chat.bot, pool, None, chat.user.id, 5)
-
+    await chat.session.refresh(chat.user)
+    chat.user.processing_started_at_ts = 5
+    await chat.session.commit()
+    await reply(chat.bot, pool, None, user_id, 5)
     assert [text for method, text in chat.bot.sent if method == "send_message"] == [expected]
 
 

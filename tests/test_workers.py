@@ -131,12 +131,8 @@ async def test_failed_task_does_not_stop_the_others(pool, monkeypatch):
         sent.append(response)
         return [RuntimeError("the user blocked the bot")] if response.endswith("2") else []
 
-    async def no_history(*_):
-        return []
-
     monkeypatch.setattr(task_worker, "generate_response", generate)
     monkeypatch.setattr(task_worker, "process_response", send)
-    monkeypatch.setattr(task_worker, "build_history", no_history)
     workers = [process_pending_tasks(SimpleNamespace(), pool, SimpleNamespace()) for _ in range(3)]
     await asyncio.gather(*workers)
 
