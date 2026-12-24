@@ -101,9 +101,8 @@ class User(BaseWithTimestamp):
     telegram_username: Mapped[str | None] = mapped_column(String(255), nullable=True)
     first_name: Mapped[str] = mapped_column(String(255), nullable=False)
     last_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    metrika_id: Mapped[str | None] = mapped_column(
-        String(255), unique=True, index=True, default=None
-    )
+    # Not unique: a link that a user shares brings other people with the same id.
+    metrika_id: Mapped[str | None] = mapped_column(String(255), index=True, default=None)
 
     location: Mapped[str | None] = mapped_column(String(255), default=None)
     timezone: Mapped[str | None] = mapped_column(String(64), default=None)
@@ -219,6 +218,9 @@ class Quest(BaseWithTimestamp):
 
 class UserQuest(BaseWithTimestamp):
     __tablename__ = "user_quests"
+    __table_args__ = (
+        UniqueConstraint("user_id", "quest_id", name="uq_user_quests_user_id_quest_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)

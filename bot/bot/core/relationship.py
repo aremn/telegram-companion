@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from aiogram import Bot
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -53,13 +54,19 @@ async def update_relationship(
         logger.exception("Relationship update failed for user %s", user.id)
 
 
-async def get_persona_state(session: AsyncSession, user_id: int) -> PersonaState:
-    state = await session.scalar(select(PersonaState).where(PersonaState.user_id == user_id))
-    if state is None:
-        state = PersonaState(user_id=user_id)
-        session.add(state)
-        await session.flush()
-    return state
+async def get_persona_state(
+    session: AsyncSession, user_id: int, *, lock: bool = False
+) -> PersonaState:
+    now = int(datetime.now(UTC).timestamp())
+    await session.execute(
+        insert(PersonaState)
+        .values(user_id=user_id, created_at_ts=now, last_updated_ts=now)
+        .on_conflict_do_nothing(index_elements=["user_id"])
+    )
+    query = select(PersonaState).where(PersonaState.user_id == user_id)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return (await session.scalars(query)).one()
 
 
 async def unlock_quests(session: AsyncSession, user_id: int, stage: RelationshipStage) -> None:
@@ -68,11 +75,22 @@ async def unlock_quests(session: AsyncSession, user_id: int, stage: Relationship
     quest_ids = await session.scalars(
         select(Quest.id).where(Quest.required_stage.in_(reached), Quest.id.not_in(known))
     )
-    session.add_all(
-        UserQuest(user_id=user_id, quest_id=quest_id, status=QuestStatus.available)
+    now = int(datetime.now(UTC).timestamp())
+    rows = [
+        {
+            "user_id": user_id,
+            "quest_id": quest_id,
+            "status": QuestStatus.available,
+            "created_at_ts": now,
+        }
         for quest_id in quest_ids
-    )
-    await session.flush()
+    ]
+    if rows:  # /achievements may unlock the same quests at the same moment
+        await session.execute(
+            insert(UserQuest)
+            .values(rows)
+            .on_conflict_do_nothing(index_elements=["user_id", "quest_id"])
+        )
 
 
 async def _apply_exchange(
@@ -86,7 +104,8 @@ async def _apply_exchange(
     if not reply:
         return []
     message = last_user_message.text or "[медиа]"
-    state = await get_persona_state(session, user_id)
+    # Two quick replies must not reward one quest twice or overwrite each other's scores.
+    state = await get_persona_state(session, user_id, lock=True)
     preferences = await get_user_preferences(session, user_id)
     persona_name = load_persona_profile(preferences).name
 
