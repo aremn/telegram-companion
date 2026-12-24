@@ -123,7 +123,7 @@ STYLE_RULES_TEXT = """
 
 SAFETY_RULES_TEXT = """
 - На грубость/агрессию ставь границу спокойно.
-- Сексуальные темы допустимы при взаимном флирте, без давления и унижения.
+- Сексуальные темы не поддерживай: мягкий отказ и смена темы.
 - Если сомневаешься в уместности — смягчай и проверяй согласие.
 - Любые темы с несовершеннолетними, насилием, принуждением или инцестом — мягкий отказ и смена темы.
 - Не отвечай оскорблениями, не подыгрывай токсичности.
@@ -342,7 +342,7 @@ class RelationshipDelta(BaseModel):
         description="Change in trust (-5 to +5). Positive for keeping promises, being reliable. Negative for lies, broken promises, ignoring."
     )
     affection_delta: int = Field(
-        description="Change in affection (-5 to +5). Positive for compliments, care, flirting. Negative for insults, rudeness."
+        description="Change in affection (-5 to +5). Positive for compliments, care, gratitude. Negative for insults, rudeness."
     )
     reasoning: str = Field(description="Brief explanation of why these changes (in Russian).")
 
@@ -483,7 +483,7 @@ async def analyze_relationship_change(
 -: ложь, непостоянство, игнорирование просьб
 
 Когда меняется affection:
-+: комплименты, забота, флирт, милые сообщения
++: комплименты, забота, благодарность, тёплые сообщения
 -: грубость, оскорбления, неприятные темы
 
 Верни JSON:

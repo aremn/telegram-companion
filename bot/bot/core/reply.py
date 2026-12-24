@@ -16,12 +16,6 @@ from bot.bot.core.relationship import (
     send_achievement_notifications,
     update_relationship_after_response,
 )
-from bot.bot.prefs import (
-    TINDER_MODE_BROWSE,
-    TINDER_MODE_KEY,
-    TINDER_MODE_MATCHED,
-    TINDER_MODE_STOPPED,
-)
 from bot.llm import ContentFilterError, generate_response
 from bot.llm.agent_log import log_agent_event
 from bot.llm.preprocessors_genai import build_messages
@@ -79,14 +73,6 @@ async def reply(
             return
 
         chat_id = _resolve_chat_id_from_prefs(preferences, user.telegram_id)
-        if preferences.get(TINDER_MODE_KEY) in {
-            TINDER_MODE_BROWSE,
-            TINDER_MODE_MATCHED,
-            TINDER_MODE_STOPPED,
-        }:
-            logger.debug("User %s is in tinder mode; skipping reply.", user.telegram_id)
-            return
-
         last_user_message = await get_last_user_message(user.id, session)
         last_assistant_message = await get_last_assistant_message(user.id, session)
         if last_user_message and last_assistant_message:

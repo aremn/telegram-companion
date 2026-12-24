@@ -90,7 +90,7 @@ def _self_chat_system_nudge(
     key20 = f"{SELF_CHAT_NUDGE20_SENT_PREFIX}{chat_id}"
     if preferences.get(key20) != "true" and next_message_index >= 20:
         return (
-            "[System note: Вы друг другу нравитесь. Попробуй пригласить на свидание или намекнуть на встречу.]",
+            "[System note: Разговор идёт давно. Подведи к естественному завершению.]",
             key20,
         )
 
