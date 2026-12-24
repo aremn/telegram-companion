@@ -1,42 +1,60 @@
 # Telegram companion
 
-Stateful Telegram agent with conversation history, long-term memory, tool calls, background workers and a Streamlit admin panel.
+Research prototype of a stateful conversational agent. It remembers people, plans its own actions and can write first.
 
-Python, aiogram, SQLAlchemy, PostgreSQL and Gemini. Optional OpenAI and Replicate integrations provide additional media features.
+## How it works
+
+```mermaid
+flowchart LR
+    U[Telegram message] --> H[Handler]
+    H --> P[(PostgreSQL)]
+    P --> W[Reply worker]
+    W --> M[Gemini]
+    M -->|call_tool| T[Memory, profile, message search]
+    T --> M
+    M -->|return_response| A[Validated actions]
+    A --> U
+    B[Task and persona workers] --> P
+```
+
+- **Actions are typed.** The model cannot return free text. Each step is either tool calls or a list built from 16 Pydantic action types: text, voice, reaction, edit, wait, schedule a task and others. Unknown or incomplete actions are rejected.
+- **Replies are separate from messages.** Handlers save messages and workers answer them, so several quick messages can get one reply.
+- **Memory has layers.** Recent dialogue, saved facts, episodes and a user profile are fetched by tools when the model needs them.
+- **Bot-to-bot mode** runs two instances against each other to expose loops and repetition without real users.
+
+Python 3.13, aiogram, SQLAlchemy, PostgreSQL, Alembic, Gemini and Streamlit. OpenAI and Replicate are optional and add media features.
 
 ## Run
 
-Install Docker with Compose. Copy `.env.example` to `.env` and fill in the bot token, Gemini key, database password and admin password.
+Copy `.env.example` to `.env` and fill in the bot token, Gemini key, database password and admin password.
 
 ```sh
 docker compose up --build
 ```
 
-Migrations run before the bot starts. The admin panel is available at `http://localhost:8501`.
+Migrations run before the bot starts. The admin panel is at `http://localhost:8501`.
 
-For local development, use Python 3.13 and uv:
+For local development with [uv](https://docs.astral.sh/uv/), set `DB_URL` to your database:
 
 ```sh
 uv sync --extra bot --extra admin --extra migrations --extra dev
 uv run alembic upgrade head
 uv run python run_bot.py
-uv run python run_admin.py
+uv run pytest
 ```
-
-Set `DB_URL` to your local PostgreSQL connection URL when running outside Docker.
 
 ## Code
 
-- `bot/bot/`: Telegram handlers, workers and conversation logic.
-- `bot/llm/`: model clients, prompts, response schemas and tools.
-- `shared/`: database models, settings, persona and storage.
-- `alembic/`: database migrations.
-- `admin/`: conversation and task administration.
+| Path | Contents |
+| --- | --- |
+| `bot/bot/` | Telegram handlers, workers and conversation logic |
+| `bot/llm/` | Model clients, prompts, action schemas and tools |
+| `shared/` | Database models, settings, personas and storage |
+| `alembic/` | Migrations |
+| `admin/` | Conversation and task administration |
 
-Runtime messages, memory files and media stay in the database and `var/`. They are excluded from Git.
+## Limits
 
-```sh
-uv run ruff check .
-uv run ruff format --check .
-uv run python -m unittest -v test_reset
-```
+- Run one bot process. Workers do not lock tasks, so a second process could send the same scheduled message twice.
+- Personas and prompts are in Russian.
+- The bundled personas are demo characters. They say they are an AI when asked.
