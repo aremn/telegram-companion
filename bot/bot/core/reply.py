@@ -12,7 +12,8 @@ from bot.bot.core.messaging import (
     get_last_message,
 )
 from bot.bot.core.relationship import update_relationship
-from bot.llm import generate_response
+from bot.bot.lexicon import Lexicon
+from bot.llm import ContentFilterError, generate_response
 from bot.llm.preprocessors_genai import build_history
 from shared.models import MessageRole
 from shared.models import User as DbUser
@@ -48,7 +49,18 @@ async def reply(
             await session.refresh(user, attribute_names=["messages"])
             if not user.messages:
                 return
-            content = await generate_response(await build_history(user, storage), user, session)
+            try:
+                content = await generate_response(await build_history(user, storage), user, session)
+            except Exception as error:
+                logger.exception("No reply for user %s", user.telegram_id)
+                blocked = isinstance(error, ContentFilterError)
+                await bot.send_message(
+                    chat_id=chat_id,
+                    text=Lexicon.CONTENT_FILTER_ERROR_MESSAGE
+                    if blocked
+                    else Lexicon.UNKNOWN_ERROR_MESSAGE,
+                )
+                return
 
             last_message = await get_last_message(user.id, MessageRole.user, session)
             assert last_message

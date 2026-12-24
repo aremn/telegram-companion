@@ -22,6 +22,10 @@ SAFETY_SETTINGS_TO_DISABLE_FILTERS = [
 ]
 
 
+# Some filters stay on whatever the settings above say.
+BLOCKED = {FinishReason.SAFETY, FinishReason.PROHIBITED_CONTENT, FinishReason.BLOCKLIST}
+
+
 class ContentFilterError(Exception):
     def __init__(self, detail: str | None = None):
         super().__init__(detail or "Content blocked by safety filters.")
@@ -29,15 +33,9 @@ class ContentFilterError(Exception):
 
 
 def raise_if_blocked(response: genai.types.GenerateContentResponse) -> None:
-    prompt_feedback = response.prompt_feedback
-    if prompt_feedback:
-        for rating in prompt_feedback.safety_ratings or []:
-            if rating.blocked:
-                raise ContentFilterError("Prompt rejected by safety filters.")
-
+    feedback = response.prompt_feedback
+    if feedback and feedback.block_reason:
+        raise ContentFilterError(f"The prompt was blocked: {feedback.block_reason}")
     for candidate in response.candidates or []:
-        if candidate.finish_reason == FinishReason.SAFETY:
-            raise ContentFilterError("Generation stopped by safety filters.")
-        for rating in candidate.safety_ratings or []:
-            if rating.blocked:
-                raise ContentFilterError("Generation stopped by safety filters.")
+        if candidate.finish_reason in BLOCKED:
+            raise ContentFilterError(f"The answer was blocked: {candidate.finish_reason}")
