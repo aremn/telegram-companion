@@ -8,13 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bot.bot.core.actions import process_response
 from bot.bot.core.messaging import (
-    _resolve_chat_id_from_prefs,
-    get_last_user_message,
+    chat_id_from,
+    get_last_message,
 )
 from bot.bot.core.relationship import update_relationship
 from bot.llm import ContentFilterError, generate_response
 from bot.llm.agent_log import log_agent_event
 from bot.llm.preprocessors_genai import build_messages
+from shared.models import MessageRole
 from shared.models import User as DbUser
 from shared.self_chat import SELF_CHAT_STARTED_KEY
 from shared.storage import Storage
@@ -68,14 +69,14 @@ async def reply(
             logger.debug("User %s is in self-chat; skipping standard reply.", user.telegram_id)
             return
 
-        chat_id = _resolve_chat_id_from_prefs(preferences, user.telegram_id)
+        chat_id = chat_id_from(preferences, user)
         async with ChatActionSender.typing(bot=bot, chat_id=chat_id):
             await session.refresh(user, attribute_names=["messages"])
             if not user.messages:
                 return
             content = await generate_assistant_reply_content(user, storage, session)
 
-            last_message = await get_last_user_message(user.id, session)
+            last_message = await get_last_message(user.id, MessageRole.user, session)
             assert last_message
             if last_message.id > max(message.id for message in user.messages):
                 logger.info(

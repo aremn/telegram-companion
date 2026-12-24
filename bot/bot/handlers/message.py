@@ -1,16 +1,14 @@
-import asyncio
-import io
 import logging
 from datetime import UTC, datetime
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import BufferedInputFile, InputMediaPhoto, Message
 from aiogram.utils.chat_action import ChatActionSender
 from sqlalchemy import and_, delete, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from telegramify_markdown import customize, markdownify
 
 from bot.bot.core.messaging import save_message
 from bot.bot.core.relationship import get_persona_state, unlock_quests
@@ -28,22 +26,8 @@ from shared.models import User as DbUser
 from shared.storage import Storage
 
 logger = logging.getLogger(__name__)
+DELETE_LIMIT = 100  # of Telegram, per request
 router = Router()
-
-customize.get_runtime_config().cite_expandable = False
-
-
-async def reply_to_message(message: Message, text: str):
-    if len(text) <= 4096:
-        return await message.reply(markdownify(text))
-
-    with io.BytesIO(text.encode("utf-8")) as f:
-        now = datetime.now(UTC).strftime("%Y-%m-%d_%H-%M-%S")
-        file_name = f"transcription_{now}.txt"
-        file = BufferedInputFile(f.read(), filename=file_name)
-        return await message.reply_document(
-            file, caption=markdownify(Lexicon.LONG_TRANSCRIPTION_MESSAGE)
-        )
 
 
 async def send_profile_intro(message: Message) -> None:
@@ -57,14 +41,14 @@ async def send_profile_intro(message: Message) -> None:
                 logger.warning("Failed to read profile photo %s: %s", path, exc)
                 continue
             input_file = BufferedInputFile(photo_bytes, filename=path.name)
-            caption = markdownify(Lexicon.PROFILE_BIO) if idx == 0 else None
+            caption = Lexicon.PROFILE_BIO if idx == 0 else None
             media.append(InputMediaPhoto(media=input_file, caption=caption))
 
         if media:
             await message.answer_media_group(media=media)
             return
 
-    await message.answer(markdownify(Lexicon.PROFILE_BIO))
+    await message.answer(Lexicon.PROFILE_BIO)
 
 
 async def create_user(message: Message, session: AsyncSession, metrika_id: str | None = None):
@@ -95,35 +79,16 @@ async def create_user(message: Message, session: AsyncSession, metrika_id: str |
     return user
 
 
-@router.message(CommandStart(deep_link=True))
-async def start_command_deep_link(message: Message, session: AsyncSession, command: CommandObject):
+@router.message(CommandStart())
+async def start_command(message: Message, session: AsyncSession, command: CommandObject):
     if not message.from_user:
         return
 
     user = await session.scalar(select(DbUser).where(DbUser.telegram_id == message.from_user.id))
     if not user:
-        if command.args is None:
-            raise ValueError("Deeplink payload cannot be None")
-        metrika_id = command.args
-        user = await create_user(message, session, metrika_id=metrika_id)
+        await create_user(message, session, metrika_id=command.args)
 
     await send_profile_intro(message)
-    if Lexicon.START_MESSAGE.strip():
-        await message.answer(markdownify(Lexicon.START_MESSAGE))
-
-
-@router.message(Command("start"))
-async def start_command(message: Message, session: AsyncSession):
-    if not message.from_user:
-        return
-
-    user = await session.scalar(select(DbUser).where(DbUser.telegram_id == message.from_user.id))
-    if not user:
-        user = await create_user(message, session)
-
-    await send_profile_intro(message)
-    if Lexicon.START_MESSAGE.strip():
-        await message.answer(markdownify(Lexicon.START_MESSAGE))
 
 
 @router.message(Command("clear_memory"))
@@ -135,7 +100,7 @@ async def clear_memory_command(message: Message, session: AsyncSession):
     if user:
         await wipe_user_conversation_state(session, user)
         await session.commit()
-    await message.answer(markdownify(Lexicon.MEMORY_CLEARED_MESSAGE))
+    await message.answer(Lexicon.MEMORY_CLEARED_MESSAGE)
 
 
 STAGE_LABELS = {
@@ -185,7 +150,7 @@ async def achievements_command(message: Message, session: AsyncSession):
             for quest, status in quests
         ),
     ]
-    await message.answer(markdownify("\n".join(lines)))
+    await message.answer("\n".join(lines))
 
 
 @router.message(F.text | F.voice | F.photo | F.audio)
@@ -200,57 +165,37 @@ async def handle_message(message: Message, session: AsyncSession, storage: Stora
         if not user:
             user = await create_user(message, session)
 
-        await save_message(user, message, session, storage)
+        await save_message(user, message, session, storage, message.bot)
 
 
 @router.edited_message(F.text | F.voice | F.photo | F.audio)
 async def handle_edited_message(message: Message, session: AsyncSession, storage: Storage):
+    """The conversation continues from the edited message, everything after it is removed."""
     assert message.from_user
     assert message.bot
 
-    user_telegram_id = message.from_user.id
-    user = await session.scalar(select(DbUser).where(DbUser.telegram_id == user_telegram_id))
+    user = await session.scalar(select(DbUser).where(DbUser.telegram_id == message.from_user.id))
     if not user:
         return
-
-    edited_msg = await session.scalar(
-        select(DbMessage)
-        .where(DbMessage.user_id == user.id)
-        .where(DbMessage.message_telegram_id == message.message_id)
+    edited_id = await session.scalar(
+        select(DbMessage.id).where(
+            DbMessage.user_id == user.id, DbMessage.message_telegram_id == message.message_id
+        )
     )
-
-    if not edited_msg:
-        logger.warning(f"Edited message {message.message_id} not found in DB")
+    if edited_id is None:
+        logger.warning("Edited message %s not found in DB", message.message_id)
         return
 
-    messages_to_delete = await session.scalars(
-        select(DbMessage)
-        .where(DbMessage.user_id == user.id)
-        .where(DbMessage.created_at_ts > edited_msg.created_at_ts)
-    )
-
-    message_ids_to_delete = [
-        msg.message_telegram_id for msg in messages_to_delete if msg.message_telegram_id is not None
-    ]
-
-    await session.execute(
+    removed = await session.scalars(
         delete(DbMessage)
-        .where(DbMessage.user_id == user.id)
-        .where(DbMessage.created_at_ts > edited_msg.created_at_ts)
+        .where(DbMessage.user_id == user.id, DbMessage.id >= edited_id)
+        .returning(DbMessage.message_telegram_id)
     )
-
-    bot = message.bot
-    assert bot
-
-    async def delete_message_safe(msg_id: int):
+    later = [message_id for message_id in removed if message_id not in (None, message.message_id)]
+    for start in range(0, len(later), DELETE_LIMIT):
         try:
-            await bot.delete_message(user.telegram_id, msg_id)
-        except Exception as e:
-            logger.warning(f"Could not delete message {msg_id} from chat {user.telegram_id}: {e}")
+            await message.bot.delete_messages(message.chat.id, later[start : start + DELETE_LIMIT])
+        except TelegramBadRequest:
+            logger.warning("Telegram did not delete the later messages", exc_info=True)
 
-    await asyncio.gather(*(delete_message_safe(msg_id) for msg_id in message_ids_to_delete))
-
-    if edited_msg:
-        await session.delete(edited_msg)
-
-    await save_message(user, message, session, storage)
+    await save_message(user, message, session, storage, message.bot)

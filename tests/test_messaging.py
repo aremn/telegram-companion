@@ -1,0 +1,97 @@
+"""What is sent to Telegram and what is kept of a message."""
+
+from datetime import UTC, datetime
+
+import pytest
+from aiogram.exceptions import TelegramMigrateToChat
+from aiogram.types import Chat, Message
+from sqlalchemy import select
+
+from bot.bot.core.messaging import formatted, get_chat_id, save_message
+from bot.bot.core.turn import Turn
+from bot.bot.handlers.message import handle_edited_message
+from shared.models import Message as SavedMessage
+from tests.conftest import FakeStorage, sent_message
+
+PERSON = {"id": 5, "is_bot": False, "first_name": "Ann", "last_name": "Lee"}
+CHANNEL = {"id": -5, "type": "channel", "title": "News"}
+
+
+@pytest.mark.parametrize("text", ["*привет", "a_b_c [x", "1. раз! (два) #три", "```\ncode"])
+def test_unfinished_markdown_is_sent_as_plain_text(text):
+    sent, entities = formatted(text)
+    assert sent
+    assert all(0 <= entity.offset < entity.offset + entity.length for entity in entities)
+
+
+def test_formatting_is_kept_and_counted_in_utf16():
+    text, [bold] = formatted("😂 **да**")
+    assert (text, bold.type, bold.offset, bold.length) == ("😂 да", "bold", 3, 2)
+
+
+@pytest.mark.parametrize(
+    ("origin", "name"),
+    [
+        ({"type": "user", "sender_user": PERSON}, "Ann Lee"),
+        ({"type": "hidden_user", "sender_user_name": "Someone"}, "Someone"),
+        ({"type": "channel", "chat": CHANNEL, "message_id": 1}, "News"),
+        ({"type": "chat", "sender_chat": {**CHANNEL, "type": "group"}}, "News"),
+    ],
+)
+async def test_the_source_of_a_forwarded_message_is_kept(chat, origin, name):
+    message = Message.model_validate(
+        {
+            "message_id": 1,
+            "date": datetime.now(UTC),
+            "chat": Chat(id=1, type="private"),
+            "text": "look",
+            "forward_origin": {"date": 0, **origin},
+        }
+    )
+    await save_message(chat.user, message, chat.session, None, None)
+    saved = await chat.session.scalar(select(SavedMessage))
+    assert (saved.is_forward, saved.message_from_name) == (True, name)
+
+
+async def test_a_typo_correction_is_not_read_as_markup(chat):
+    assert await chat.run({"type": "typo_correction", "correction": "*привет"}) == [
+        ("send_message", "*привет")
+    ]
+
+
+async def test_when_the_group_moves_the_message_follows_and_the_new_chat_is_remembered(chat):
+    calls = []
+
+    async def send(chat_id, reply_parameters=None, **content):
+        calls.append((chat_id, reply_parameters))
+        if chat_id == 1:
+            raise TelegramMigrateToChat(method=None, message="moved", migrate_to_chat_id=-100)
+        return sent_message(1, "send_message", content)
+
+    turn = Turn(chat.bot, chat.session, chat.user, FakeStorage(), 1)
+    await turn.send(send, reply_to=9, text="hi")
+    first, second = calls
+    assert first[1].allow_sending_without_reply  # the user may have deleted the message
+    assert second == (-100, None)
+    assert await get_chat_id(chat.user, chat.session) == -100
+
+
+async def test_an_edit_removes_everything_after_it_even_from_the_same_second(chat, monkeypatch):
+    def message(message_id, text, chat_id=-7):
+        person = {"id": chat.user.telegram_id, "is_bot": False, "first_name": "U"}
+        fields = {"chat": {"id": chat_id, "type": "group"}, "from": person, "text": text}
+        now = datetime.now(UTC)
+        return Message.model_validate({"message_id": message_id, "date": now, **fields})
+
+    deleted = []
+
+    async def delete_messages(chat_id, message_ids):
+        deleted.append((chat_id, message_ids))
+
+    monkeypatch.setattr(chat.bot, "delete_messages", delete_messages, raising=False)
+    for message_id, text in ((1, "before"), (2, "typo"), (3, "after")):
+        await save_message(chat.user, message(message_id, text), chat.session, None, None)
+    await handle_edited_message(message(2, "fixed").as_(chat.bot), chat.session, None)
+    texts = (await chat.session.scalars(select(SavedMessage.text).order_by(SavedMessage.id))).all()
+    assert texts == ["before", "fixed"]
+    assert deleted == [(-7, [3])]

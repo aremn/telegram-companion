@@ -7,12 +7,11 @@ import secrets
 from datetime import UTC, datetime
 
 from aiogram import Bot
-from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bot.bot.core.actions import process_response
-from bot.bot.core.messaging import _resolve_chat_id_from_prefs
+from bot.bot.core.messaging import chat_id_from, get_last_message
 from bot.bot.core.relationship import update_relationship
 from bot.bot.self_chat.bridge import (
     reset_self_chat_user_in_other_bot_db,
@@ -22,7 +21,6 @@ from bot.llm import generate_response
 from bot.llm.preprocessors_genai import build_messages
 from bot.llm.response_model import ActionAnswerText
 from shared.config import config
-from shared.models import Message as DbMessage
 from shared.models import MessageRole, User, UserPreference
 from shared.self_chat import (
     SELF_CHAT_INTRO_SENT_PREFIX,
@@ -138,25 +136,10 @@ async def _maybe_initiate_empty_dialogue(
     chat_id: int,
     preferences: dict[str, str],
 ) -> bool:
-    identity = sa_inspect(user).identity
-    if not identity:
-        return False
-    user_id = int(identity[0])
+    user_id = user.id
 
-    last_user_msg = await session.scalar(
-        select(DbMessage)
-        .where(DbMessage.user_id == user_id)
-        .where(DbMessage.role == MessageRole.user)
-        .order_by(DbMessage.id.desc())
-        .limit(1)
-    )
-    last_assistant_msg = await session.scalar(
-        select(DbMessage)
-        .where(DbMessage.user_id == user_id)
-        .where(DbMessage.role == MessageRole.assistant)
-        .order_by(DbMessage.id.desc())
-        .limit(1)
-    )
+    last_user_msg = await get_last_message(user_id, MessageRole.user, session)
+    last_assistant_msg = await get_last_message(user_id, MessageRole.assistant, session)
 
     if last_user_msg or last_assistant_msg:
         return False
@@ -217,16 +200,10 @@ async def _maybe_initiate_empty_dialogue(
 
 
 async def _process_user(user: User, bot: Bot, session: AsyncSession, storage: Storage) -> None:
-    identity = sa_inspect(user).identity
-    if not identity:
-        return
-    user_id = int(identity[0])
-    telegram_id = int(user.telegram_id)
+    user_id = user.id
 
     preferences = await get_user_preferences(session, user_id)
-    chat_id = _resolve_chat_id_from_prefs(preferences, telegram_id)
-    if not chat_id:
-        return
+    chat_id = chat_id_from(preferences, user)
 
     if await _maybe_initiate_empty_dialogue(
         user,
@@ -238,20 +215,8 @@ async def _process_user(user: User, bot: Bot, session: AsyncSession, storage: St
     ):
         return
 
-    last_user_msg = await session.scalar(
-        select(DbMessage)
-        .where(DbMessage.user_id == user_id)
-        .where(DbMessage.role == MessageRole.user)
-        .order_by(DbMessage.id.desc())
-        .limit(1)
-    )
-    last_assistant_msg = await session.scalar(
-        select(DbMessage)
-        .where(DbMessage.user_id == user_id)
-        .where(DbMessage.role == MessageRole.assistant)
-        .order_by(DbMessage.id.desc())
-        .limit(1)
-    )
+    last_user_msg = await get_last_message(user_id, MessageRole.user, session)
+    last_assistant_msg = await get_last_message(user_id, MessageRole.assistant, session)
 
     if last_user_msg and last_assistant_msg:
         if last_assistant_msg.id > last_user_msg.id:
@@ -289,11 +254,6 @@ async def _process_user(user: User, bot: Bot, session: AsyncSession, storage: St
     await process_response(response, bot, session, user, storage)
     if nudge_key:
         await set_user_preference(session, user_id, nudge_key, "true")
-
-    try:
-        await session.refresh(user)
-    except Exception:
-        pass
 
     if not await _is_self_chat_started(session, user_id):
         logger.info(

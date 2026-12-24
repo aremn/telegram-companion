@@ -8,7 +8,7 @@ from typing import Any
 from aiogram.types import BufferedInputFile
 from sqlalchemy import select
 
-from bot.bot.core.messaging import _send_photo_with_caption
+from bot.bot.core.messaging import formatted
 from bot.bot.core.turn import Turn
 from bot.bot.lexicon import Lexicon
 from bot.llm import generate_photo, generate_picture, generate_video_note, generate_voice
@@ -107,22 +107,16 @@ async def _generated(turn: Turn, action: Any, generation: Awaitable[Any], failur
 
 
 async def _send_photo(turn: Turn, action: Any, name: str, content: bytes) -> None:
-    sent = await _send_photo_with_caption(
-        turn.bot,
-        user=turn.user,
-        session=turn.session,
-        chat_id=turn.chat_id,
-        photo_bytes=content,
-        filename=_file_name(turn, name, "png"),
-        caption=action.caption,
-        reply_to_message_id=action.reply_to_message_id,
+    caption, entities = formatted(action.caption or "")
+    await turn.send(
+        turn.bot.send_photo,
+        action.reply_to_message_id,
+        photo=_file(turn, name, "png", content),
+        caption=caption,
+        caption_entities=entities,
     )
-    await turn.save(sent)
 
 
 def _file(turn: Turn, name: str, extension: str, content: bytes) -> BufferedInputFile:
-    return BufferedInputFile(content, filename=_file_name(turn, name, extension))
-
-
-def _file_name(turn: Turn, name: str, extension: str) -> str:
-    return f"{name}_{turn.user.telegram_id}_{datetime.now():%Y-%m-%d_%H-%M-%S}.{extension}"
+    file_name = f"{name}_{turn.user.telegram_id}_{datetime.now():%Y-%m-%d_%H-%M-%S}.{extension}"
+    return BufferedInputFile(content, filename=file_name)

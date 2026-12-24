@@ -3,8 +3,6 @@ import logging
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher
-from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
 from aiogram.types import (
     BotCommand,
     BotCommandScopeAllGroupChats,
@@ -59,10 +57,7 @@ async def main() -> None:
     session_pool = async_sessionmaker(engine, expire_on_commit=False)
     storage = create_storage()
 
-    bot = Bot(
-        token=config.active_bot_token,
-        default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN_V2),
-    )
+    bot = Bot(token=config.active_bot_token)
     dispatcher = Dispatcher()
 
     dispatcher.update.outer_middleware(

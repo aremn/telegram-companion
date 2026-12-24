@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from bot.bot.core.messaging import formatted
 from bot.llm import Response, analyze_quest_completion, analyze_relationship_change
 from bot.llm.response_model import ActionAnswerText, ActionAnswerVoice
 from shared.models import (
@@ -44,13 +45,10 @@ async def update_relationship(
             completed = await _apply_exchange(user.id, last_user_message, response, session)
         await session.commit()
         for quest in completed:
-            await bot.send_message(
-                chat_id=chat_id,
-                text=(
-                    f"🏆 *Достижение разблокировано!*\n\n{quest.achievement_name}\n_{quest.title}_"
-                ),
-                parse_mode="Markdown",
+            text, entities = formatted(
+                f"🏆 **Достижение разблокировано!**\n\n{quest.achievement_name}\n\n_{quest.title}_"
             )
+            await bot.send_message(chat_id=chat_id, text=text, entities=entities)
     except Exception:
         logger.exception("Relationship update failed for user %s", user.id)
 

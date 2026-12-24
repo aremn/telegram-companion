@@ -29,7 +29,7 @@ class FakeBot:
     def __init__(self):
         self.sent = []
 
-    async def send_message(self, *, chat_id, text, parse_mode):
+    async def send_message(self, *, chat_id, text, entities):
         self.sent.append(text)
 
 

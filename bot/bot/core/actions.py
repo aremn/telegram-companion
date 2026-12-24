@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.bot.core.media_actions import send_picture, send_selfie, send_video_note, send_voice
-from bot.bot.core.messaging import _resolve_chat_id, delete_last_message, edit_last_message
+from bot.bot.core.messaging import get_chat_id
 from bot.bot.core.turn import Turn
 from bot.llm.response_model import (
     Action,
@@ -60,11 +60,11 @@ async def wait(turn: Turn, action: ActionWait) -> None:
 
 
 async def delete_last(turn: Turn, action: ActionDeleteLastMessage) -> None:
-    await delete_last_message(turn.bot, turn.session, turn.user)
+    await turn.delete_last()
 
 
 async def edit_last(turn: Turn, action: ActionEditLastMessage) -> None:
-    await edit_last_message(turn.bot, turn.session, turn.user, action.text)
+    await turn.edit_last(action.text)
 
 
 async def correct_typo(turn: Turn, action: ActionTypoCorrection) -> None:
@@ -161,7 +161,7 @@ HANDLERS: dict[type, Callable[[Turn, Any], Awaitable[None]]] = {
 async def process_action(
     action: Action, bot: Bot, session: AsyncSession, user: User, storage: Storage
 ) -> None:
-    turn = Turn(bot, session, user, storage, await _resolve_chat_id(user, session))
+    turn = Turn(bot, session, user, storage, await get_chat_id(user, session))
     await HANDLERS[type(action)](turn, action)
 
 

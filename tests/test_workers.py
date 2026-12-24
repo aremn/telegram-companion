@@ -57,7 +57,7 @@ async def receive(session, user_id):
         text="Hello",
     )
     user = await session.get_one(User, user_id)
-    await save_message(user, message, session, None, role=MessageRole.user)
+    await save_message(user, message, session, None, None, role=MessageRole.user)
 
 
 async def add_tasks(pool, count, scheduled_at_ts=NOW - 5):
