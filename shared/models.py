@@ -116,7 +116,7 @@ class User(BaseWithTimestamp):
         back_populates="user",
         cascade="all, delete-orphan",
         order_by="Message.id",
-        lazy="selectin",
+        lazy="raise",  # a whole conversation is loaded only where it is asked for
         init=False,
         passive_deletes=True,
     )

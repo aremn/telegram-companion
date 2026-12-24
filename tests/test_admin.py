@@ -2,10 +2,12 @@ from pathlib import Path
 
 import pytest
 import streamlit as st
+from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
+from admin.app.data import save_user_preferences
 from admin.app.user_page import save_photo
 from shared.config import config
 from shared.models import Base, Message, MessageRole, User, UserPreference
@@ -107,3 +109,33 @@ def test_a_new_photo_replaces_the_old_ones_only_when_asked(tmp_path):
     last = save_photo(tmp_path, "../one.jpg", b"3", replace=True)
     assert last.read_bytes() == b"3"
     assert {path.name for path in tmp_path.iterdir()} == {"one.jpg", "notes.txt"}
+
+
+def test_a_day_of_all_users_can_be_chosen_and_cleared(app):
+    open_view(app, "messages", session_date="1970-01-02")
+    app.text_input(key="_password").input("pass&123").run()
+    assert not app.exception
+    assert app.selectbox(key="_session_date").value == "1970-01-02"
+    assert len(app.dataframe[-1].value) == 2
+    app.selectbox(key="_session_date").set_value(None).run()
+    assert len(app.dataframe[-1].value) == 4
+
+
+def test_the_new_photo_is_shown_as_the_active_one(app, tmp_path):
+    for name in ("a.png", "b.png"):
+        Image.new("RGB", (1, 1)).save(tmp_path / name)
+    save_user_preferences(
+        1, {"persona_reference_dir": str(tmp_path), "persona_reference_file": "a.png"}
+    )
+    open_view(app, "sessions", user_id="1")
+    app.text_input(key="_password").input("pass&123").run()
+
+    def active():
+        [box] = [box for box in app.selectbox if box.label == "Active reference photo"]
+        return box
+
+    assert active().value == "a.png"
+    active().set_value("a.png").run()  # the choice is now remembered by the page
+    save_user_preferences(1, {"persona_reference_file": "b.png"})
+    app.run()
+    assert active().value == "b.png"

@@ -144,7 +144,7 @@ def _reference_photo(user_id: int, preferences: dict[str, str]) -> None:
             "Active reference photo",
             names,
             index=names.index(saved) if saved in names else 0,
-            key=f"reference_select_{user_id}",
+            key=f"reference_select_{user_id}_{saved}",  # another active photo resets the choice
         )
         st.image(str(directory / name), width=240)
         if st.button("Use selected reference photo", key=f"use_ref_{user_id}"):

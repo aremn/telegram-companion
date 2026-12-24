@@ -176,7 +176,7 @@ def sessions_view():
             }
         )
 
-    targets = [{"_user_id": user_id or 0, "_session_date": row["date"]} for row in sessions_data]
+    targets = [{"_user_id": user_id, "_session_date": row["date"]} for row in sessions_data]
     st.dataframe(
         sessions_data,
         column_config={
@@ -208,7 +208,7 @@ def messages_view():
         date_expr = session_date_expr(session, Message.created_at_ts)
         query = session.query(Message).order_by(Message.created_at_ts.desc())
 
-        if user_id is not None and user_id != 0:
+        if user_id is not None:
             query = query.filter(Message.user_id == user_id)
 
         if session_date is not None:
@@ -224,7 +224,7 @@ def messages_view():
     if total > len(messages):
         st.caption(f"The last {len(messages)} of {total} messages")
 
-    include_user_column = user_id is None or user_id == 0
+    include_user_column = user_id is None
 
     messages_data = []
     for msg in messages:

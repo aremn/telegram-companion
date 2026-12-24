@@ -17,7 +17,7 @@ from bot.llm.response_model import (
 )
 from bot.llm.system_prompt import build_system_prompt
 from shared.models import Base, PersonaState, User
-from shared.user_state import get_user_preferences
+from shared.user_state import get_user_preferences, set_user_preference
 
 
 @pytest.fixture
@@ -52,6 +52,14 @@ async def test_model_cannot_change_internal_preferences(session, user, key, stor
     action = ActionSetPreference(type="set_preference", key=key, value="42")
     await process_action(action, None, session, user, None)
     assert await get_user_preferences(session, user.id) == ({key: "42"} if stored else {})
+
+
+async def test_the_model_does_not_see_internal_preferences(session, user):
+    await set_user_preference(session, user.id, "persona_reference_dir", "/srv/photos")
+    await set_user_preference(session, user.id, "favorite_color", "зелёный")
+    prompt = await build_system_prompt(user, session, None)
+    assert "зелёный" in prompt
+    assert "/srv/photos" not in prompt
 
 
 async def test_persona_state_is_created_after_a_reset(session, user, tmp_path, monkeypatch):

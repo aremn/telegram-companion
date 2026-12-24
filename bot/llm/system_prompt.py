@@ -11,7 +11,7 @@ from bot.llm.activity import current_activity
 from bot.llm.memory import load_episodes, load_memories, load_user_profile
 from shared.models import PersonaState, User
 from shared.persona import build_persona_rules_text, load_persona_profile
-from shared.user_state import get_user_preferences
+from shared.user_state import get_user_preferences, is_internal_preference
 
 INSTRUCTIONS = """
 Ты отвечаешь как персонаж, описанный ниже.
@@ -123,7 +123,9 @@ async def _user_context(user: User, preferences: dict[str, str], session: AsyncS
         "local_time": now.astimezone(ZoneInfo(user.timezone)).isoformat()
         if user.timezone
         else None,
-        "preferences": preferences,
+        "preferences": {
+            key: value for key, value in preferences.items() if not is_internal_preference(key)
+        },
         "profile": load_user_profile(user.id),
         "memories": load_memories(user.id),
         "relationship": state

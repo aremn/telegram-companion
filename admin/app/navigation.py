@@ -87,18 +87,14 @@ def sidebar_filters():
             format_func=lambda x: user_displays.get(x, str(x)),
         )
 
-    if "session_date" in attributes and st.session_state.get("_user_id") is not None:
+    if "session_date" in attributes:
         user_id = st.session_state.get("_user_id")
         with db_session_scope() as session:
             date_expr = session_date_expr(session, Message.created_at_ts)
-            dates = (
-                session.query(date_expr)
-                .filter(Message.user_id == user_id)
-                .distinct()
-                .order_by(date_expr.desc())
-                .all()
-            )
-            date_options = [d[0] for d in dates if d[0]]
+            dates = session.query(date_expr).distinct().order_by(date_expr.desc())
+            if user_id is not None:
+                dates = dates.filter(Message.user_id == user_id)
+            date_options = [date for (date,) in dates if date]
 
         if st.session_state.get("_session_date") not in date_options:
             st.session_state["_session_date"] = None
