@@ -27,14 +27,18 @@ VIEW_SPECIFIC_ATTRIBUTES = {
 
 
 def initialize_session_state_from_query_params():
-    for param in STATE_ATTRIBUTES:
-        st.session_state[f"_{param}"] = st.query_params.get(param, STATE_ATTRIBUTES[param])
+    """Leaves out what a mistyped address got wrong."""
+    view = st.query_params.get("view")
+    if view not in list(View):
+        view = View.USERS
+    st.session_state["_view"] = view
 
-    view = st.session_state.get("_view", View.USERS)
     for param in VIEW_SPECIFIC_ATTRIBUTES.get(view, []):
         value = st.query_params.get(param)
+        if param == "user_id":
+            value = int(value) if value and value.isdecimal() else None
         if value:
-            st.session_state[f"_{param}"] = int(value) if param == "user_id" else value
+            st.session_state[f"_{param}"] = value
 
 
 def update_query_params():

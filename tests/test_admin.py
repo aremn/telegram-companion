@@ -61,6 +61,13 @@ def open_view(app, view, **params):
     return app.text_input(key="_password").input("pass&123").run()
 
 
+@pytest.mark.parametrize("address", [{"view": "sessions", "user_id": "abc"}, {"view": "nothing"}])
+def test_a_mistyped_address_still_opens_the_panel(app, address):
+    open_view(app, **address)
+    assert not app.exception
+    assert app.dataframe
+
+
 def saved_preferences():
     engine = create_engine(config.database_url.replace("+aiosqlite", ""))
     with Session(engine) as session:

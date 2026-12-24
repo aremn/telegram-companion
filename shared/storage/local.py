@@ -61,7 +61,7 @@ class LocalStorage(Storage):
         extension = self._extension_from_mime(mime_type)
 
         key = self._build_key(category, sha256, extension)
-        destination = self._base_path / key
+        destination = self.path(key.as_posix())
 
         if destination.exists():
             return StoredFile(
