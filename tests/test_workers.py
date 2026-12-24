@@ -1,0 +1,125 @@
+"""Several workers on one database. Needs PostgreSQL, because the guarantees come from its locks."""
+
+import asyncio
+import os
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from bot.bot import task_worker
+from bot.bot.task_worker import claim_task, process_pending_tasks
+from bot.bot.worker import claim_users
+from shared.models import Base, Task, TaskStatus, User
+
+NOW = 1_000_000
+
+
+def with_database(test):
+    def run(monkeypatch):
+        async def main():
+            engine = create_async_engine(os.environ["TEST_DATABASE_URL"], pool_size=20)
+            try:
+                async with engine.begin() as connection:
+                    await connection.run_sync(Base.metadata.drop_all)
+                    await connection.run_sync(Base.metadata.create_all)
+                await test(async_sessionmaker(engine, expire_on_commit=False), monkeypatch)
+            finally:
+                await engine.dispose()
+
+        asyncio.run(main())
+
+    run.__name__ = test.__name__
+    return run
+
+
+async def add_users(pool, count, **values):
+    async with pool.begin() as session:
+        users = [
+            User(telegram_id=i, telegram_username=None, first_name="U", last_name=None, **values)
+            for i in range(1, count + 1)
+        ]
+        session.add_all(users)
+        await session.flush()
+        return [user.id for user in users]
+
+
+async def add_tasks(pool, count, scheduled_at_ts=NOW - 5):
+    [user_id] = await add_users(pool, 1)
+    async with pool.begin() as session:
+        session.add_all(
+            Task(user_id=user_id, scheduled_at_ts=scheduled_at_ts, prompt=str(i))
+            for i in range(count)
+        )
+
+
+@with_database
+async def test_each_waiting_user_goes_to_one_worker(pool, _):
+    ids = await add_users(pool, 30, last_updated_at_ts=NOW - 10)
+    claims = await asyncio.gather(*(claim_users(pool, NOW) for _ in range(8)))
+    assert sorted(user_id for claim in claims for user_id in claim) == sorted(ids)
+
+
+@with_database
+async def test_user_is_claimed_again_only_after_a_new_message(pool, _):
+    [user_id] = await add_users(pool, 1, last_updated_at_ts=NOW - 10)
+    assert await claim_users(pool, NOW) == [user_id]
+    assert await claim_users(pool, NOW + 5) == []
+    async with pool.begin() as session:
+        (await session.get_one(User, user_id)).last_updated_at_ts = NOW + 10
+    assert await claim_users(pool, NOW + 11) == []  # the user may still be typing
+    assert await claim_users(pool, NOW + 12) == [user_id]
+
+
+@with_database
+async def test_each_task_goes_to_one_worker(pool, _):
+    await add_tasks(pool, 10)
+    claims = await asyncio.gather(*(claim_task(pool, NOW) for _ in range(20)))
+    claimed = [task_id for task_id in claims if task_id]
+    assert len(claimed) == len(set(claimed))
+    while task_id := await claim_task(pool, NOW):
+        claimed.append(task_id)
+    assert len(claimed) == len(set(claimed)) == 10
+
+
+@with_database
+async def test_future_task_waits(pool, _):
+    await add_tasks(pool, 1, scheduled_at_ts=NOW + 1)
+    assert await claim_task(pool, NOW) is None
+
+
+@with_database
+async def test_failed_task_does_not_stop_the_others(pool, monkeypatch):
+    await add_tasks(pool, 3)
+    sent = []
+
+    async def generate(messages, **_):
+        text = messages[-1].parts[0].text
+        if text.endswith("1"):
+            raise RuntimeError("model is down")
+        return text
+
+    async def send(response, *_):
+        sent.append(response)
+
+    async def no_history(*_):
+        return []
+
+    monkeypatch.setattr(task_worker, "generate_response", generate)
+    monkeypatch.setattr(task_worker, "process_response", send)
+    monkeypatch.setattr(task_worker, "build_messages", no_history)
+    workers = [process_pending_tasks(SimpleNamespace(), pool, SimpleNamespace()) for _ in range(3)]
+    await asyncio.gather(*workers)
+
+    assert sorted(sent) == ["[INTERNAL TASK] 0", "[INTERNAL TASK] 2"]
+    async with pool() as session:
+        tasks = {task.prompt: task for task in await session.scalars(select(Task))}
+    assert tasks["1"].status is TaskStatus.failed
+    assert tasks["1"].error_message == "model is down"
+    assert tasks["0"].status is tasks["2"].status is TaskStatus.completed
+
+
+pytestmark = pytest.mark.skipif(
+    "TEST_DATABASE_URL" not in os.environ, reason="set TEST_DATABASE_URL to a PostgreSQL database"
+)

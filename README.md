@@ -19,6 +19,7 @@ flowchart LR
 
 - **Actions are typed.** The model cannot return free text. Each step is either tool calls or a list built from 16 Pydantic action types: text, voice, reaction, edit, wait, schedule a task and others. Unknown or incomplete actions are rejected.
 - **Replies are separate from messages.** Handlers save messages and workers answer them, so several quick messages can get one reply.
+- **Workers claim work atomically.** Two processes that overlap during a restart do not answer the same message or send the same scheduled one twice. Tests run them in parallel on PostgreSQL.
 - **Memory has layers.** Recent dialogue, saved facts, episodes and a user profile are fetched by tools when the model needs them.
 - **Bot-to-bot mode** runs two instances against each other to expose loops and repetition without real users.
 
@@ -55,6 +56,6 @@ uv run pytest
 
 ## Limits
 
-- Run one bot process. Workers do not lock tasks, so a second process could send the same scheduled message twice.
+- A scheduled message is sent at most once. If the process dies while sending it, it is not repeated.
 - Personas and prompts are in Russian.
 - The bundled personas are demo characters. They say they are an AI when asked.
