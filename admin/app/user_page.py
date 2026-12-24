@@ -1,9 +1,11 @@
 """Everything about one user: summary, persona settings, reference photo and quests."""
 
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
 
 import streamlit as st
+from PIL import Image
 from sqlalchemy import func
 
 from admin.app.data import (
@@ -162,9 +164,12 @@ def _reference_photo(user_id: int, preferences: dict[str, str]) -> None:
         if uploaded is None:
             st.warning("Upload a photo first.")
             return
-        _use_photo(
-            user_id, save_photo(directory, uploaded.name, uploaded.getvalue(), replace=replace)
-        )
+        try:
+            photo = save_photo(directory, uploaded.name, uploaded.getvalue(), replace=replace)
+        except (OSError, SyntaxError) as error:  # Pillow raises both for a damaged file
+            st.error(f"The photo was not saved: {error}")
+            return
+        _use_photo(user_id, photo)
 
 
 def _photos(directory: Path) -> list[Path]:
@@ -174,12 +179,16 @@ def _photos(directory: Path) -> list[Path]:
 
 
 def save_photo(directory: Path, name: str, content: bytes, *, replace: bool) -> Path:
-    """The old photos are removed only after the new one is written."""
+    """The old photos are removed only after the new one is written. Raises if it is not a photo."""
+    with Image.open(BytesIO(content)) as image:
+        image.load()
     directory.mkdir(parents=True, exist_ok=True)
     source = Path(name)
     stamp = "" if replace else datetime.now(tz=UTC).strftime("_%Y%m%d_%H%M%S")
     target = directory / f"{source.stem}{stamp}{source.suffix.lower()}"
-    target.write_bytes(content)
+    unfinished = target.with_suffix(".part")
+    unfinished.write_bytes(content)
+    unfinished.replace(target)
     if replace:
         for path in _photos(directory):
             if not path.samefile(target):
@@ -260,7 +269,7 @@ def _quests(user_id: int) -> None:
         st.info("No quests assigned yet")
 
     if available_quests:
-        with st.expander(f"Available quests not started ({len(available_quests)})"):
+        with st.expander(f"Not unlocked yet ({len(available_quests)})"):
             available_data = []
             for quest in available_quests:
                 available_data.append(

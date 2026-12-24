@@ -129,6 +129,7 @@ class Message(BaseWithTimestamp):
     role: Mapped[MessageRole] = mapped_column(Enum(MessageRole))
 
     message_telegram_id: Mapped[int | None] = mapped_column(BigInteger, index=True, default=None)
+    chat_id: Mapped[int | None] = mapped_column(BigInteger, default=None)
     text: Mapped[str | None] = mapped_column(Text, default=None)
 
     media_type: Mapped[MediaType | None] = mapped_column(Enum(MediaType), default=None)

@@ -199,7 +199,9 @@ async def handle_edited_message(message: Message, session: AsyncSession, storage
         return
     edited_id = await session.scalar(
         select(DbMessage.id).where(
-            DbMessage.user_id == user.id, DbMessage.message_telegram_id == message.message_id
+            DbMessage.user_id == user.id,
+            DbMessage.chat_id == message.chat.id,
+            DbMessage.message_telegram_id == message.message_id,
         )
     )
     if edited_id is None:
@@ -209,11 +211,13 @@ async def handle_edited_message(message: Message, session: AsyncSession, storage
     result = await session.execute(
         delete(DbMessage)
         .where(DbMessage.user_id == user.id, DbMessage.id >= edited_id)
-        .returning(DbMessage.message_telegram_id, DbMessage.media_file_key)
+        .returning(DbMessage.chat_id, DbMessage.message_telegram_id, DbMessage.media_file_key)
     )
     removed = result.all()
     later = [
-        message_id for message_id, _ in removed if message_id not in (None, message.message_id)
+        message_id
+        for chat_id, message_id, _ in removed
+        if chat_id == message.chat.id and message_id != message.message_id
     ]
     for start in range(0, len(later), DELETE_LIMIT):
         try:
@@ -223,4 +227,4 @@ async def handle_edited_message(message: Message, session: AsyncSession, storage
 
     await save_message(user, message, session, storage, message.bot)
     await session.commit()
-    await delete_unused_files(session, storage, [key for _, key in removed])
+    await delete_unused_files(session, storage, [key for _, _, key in removed])

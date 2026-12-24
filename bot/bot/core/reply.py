@@ -8,15 +8,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bot.bot.core.actions import process_response
-from bot.bot.core.messaging import (
-    chat_id_from,
-    get_last_message,
-)
+from bot.bot.core.messaging import chat_id_from, get_last_message
 from bot.bot.core.relationship import update_relationship
 from bot.bot.lexicon import Lexicon
 from bot.llm import ContentFilterError, generate_response
 from bot.llm.preprocessors_genai import build_history
-from shared.models import MessageRole
+from shared.models import Message, MessageRole
 from shared.models import User as DbUser
 from shared.self_chat import SELF_CHAT_STARTED_KEY
 from shared.storage import Storage
@@ -52,6 +49,9 @@ async def reply(
             await session.refresh(user, attribute_names=["messages"])
             if not user.messages:
                 return
+            # A message that arrives from now on is not what this reply is about.
+            answered = await get_last_message(user.id, MessageRole.user, session)
+            answered_id = answered and answered.id
             failure = None
             try:
                 content = await generate_response(await build_history(user, storage), user, session)
@@ -75,8 +75,8 @@ async def reply(
                 await bot.send_message(chat_id=chat_id, text=failure)
                 return
 
-            await process_response(content, bot, session, user, storage)
+            await process_response(content, bot, session, user, storage, answered_id)
 
-            last_message = await get_last_message(user.id, MessageRole.user, session)
-            assert last_message
-            await update_relationship(bot, chat_id, user, last_message, content, session)
+            answered = await session.scalar(select(Message).where(Message.id == answered_id))
+            if answered:
+                await update_relationship(bot, chat_id, user, answered, content, session)

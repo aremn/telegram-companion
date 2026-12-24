@@ -5,8 +5,18 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.instance_paths import episodes_dir, instance_var_root, memories_dir, profiles_dir
-from shared.models import Message, PersonaState, Task, User, UserMute, UserQuest
+from shared.models import (
+    Message,
+    PersonaState,
+    Task,
+    User,
+    UserMute,
+    UserPreference,
+    UserQuest,
+)
+from shared.persona import PREFERENCE_PREFIX
 from shared.storage import Storage
+from shared.user_state import is_internal_preference
 
 
 async def wipe_user_conversation_state(
@@ -17,6 +27,15 @@ async def wipe_user_conversation_state(
         await session.execute(delete(model).where(model.user_id == user.id))
     user.processing_started_at_ts = None
     user.last_updated_at_ts = None
+    user.location = user.timezone = None
+    preferences = await session.scalars(
+        select(UserPreference).where(UserPreference.user_id == user.id)
+    )
+    for preference in preferences:
+        # The persona and the chat are settings of the bot, the rest is what it noted about the user.
+        key = preference.key.strip().lower()
+        if not (is_internal_preference(key) or key.startswith(PREFERENCE_PREFIX)):
+            await session.delete(preference)
     await session.flush()
     for directory in (episodes_dir, memories_dir, profiles_dir):
         (directory(bot_id=bot_id) / f"{user.id}.json").unlink(missing_ok=True)

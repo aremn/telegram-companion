@@ -11,10 +11,12 @@ from google.genai.errors import ServerError
 from bot.bot import worker
 from bot.bot.core import reply as reply_module
 from bot.bot.core.reply import reply
+from bot.bot.core.reset import wipe_user_conversation_state
 from bot.bot.lexicon import Lexicon
 from bot.llm import response
 from bot.llm.response_model import Response
 from shared.models import Message, MessageRole
+from tests.conftest import FakeStorage
 
 BLOCKED_PROMPT = types.GenerateContentResponse(
     prompt_feedback=types.GenerateContentResponsePromptFeedback(
@@ -118,3 +120,43 @@ async def test_a_stopping_bot_finishes_the_reply_it_started(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await running
     assert sent == [7]
+
+
+@pytest.mark.parametrize("cleared", [True, False])
+async def test_a_reply_belongs_to_the_message_it_was_written_for(chat, monkeypatch, cleared):
+    """While the bot waits, the user clears the memory or writes something else."""
+
+    @asynccontextmanager
+    async def pool():
+        yield chat.session
+
+    async def generate(*_):
+        text = {"type": "answer_text", "text": "hello"}
+        return Response(actions=[{"type": "wait", "wait_time": 1}, text])
+
+    async def nothing(*_):
+        return []
+
+    async def sleep(_):
+        if cleared:
+            await wipe_user_conversation_state(chat.session, chat.user)
+        else:
+            chat.session.add(Message(user_id=chat.user.id, role=MessageRole.user, text="second"))
+        await chat.session.commit()
+
+    async def score(bot, chat_id, user, message, response, session):
+        scored.append(message.text)
+
+    scored = []
+    monkeypatch.setattr(reply_module, "generate_response", generate)
+    monkeypatch.setattr(reply_module, "build_history", nothing)
+    monkeypatch.setattr(reply_module, "update_relationship", score)
+    monkeypatch.setattr("bot.bot.core.actions.asyncio.sleep", sleep)
+    chat.session.add(Message(user_id=chat.user.id, role=MessageRole.user, text="first"))
+    chat.user.processing_started_at_ts = 5
+    await chat.session.commit()
+
+    await reply(chat.bot, pool, FakeStorage(), chat.user.id, 5)
+
+    assert scored == ([] if cleared else ["first"])
+    assert (("send_message", "hello") in chat.bot.sent) is not cleared

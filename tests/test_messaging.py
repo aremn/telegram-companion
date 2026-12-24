@@ -82,7 +82,7 @@ async def test_when_the_group_moves_the_message_follows_and_the_new_chat_is_reme
             raise TelegramMigrateToChat(method=None, message="moved", migrate_to_chat_id=-100)
         return sent_message(1, "send_message", content)
 
-    turn = Turn(chat.bot, chat.session, chat.user, FakeStorage(), 1)
+    turn = Turn(chat.bot, chat.session, chat.user, FakeStorage(), 1, None)
     await turn.send(send, reply_to=9, text="hi")
     first, second = calls
     assert first[1].allow_sending_without_reply  # the user may have deleted the message
@@ -138,6 +138,14 @@ async def test_an_edit_removes_everything_after_it_even_from_the_same_second(cha
     texts = (await chat.session.scalars(select(SavedMessage.text).order_by(SavedMessage.id))).all()
     assert texts == ["before", "fixed"]
     assert deleted == [(-7, [3])]
+
+    # The same numbers in another chat belong to other people.
+    await save_message(chat.user, message(4, "private", 1), chat.session, None, None)
+    await handle_edited_message(message(2, "again").as_(chat.bot), chat.session, storage)
+    assert deleted == [(-7, [3])]
+    await handle_edited_message(message(2, "elsewhere", 1).as_(chat.bot), chat.session, storage)
+    texts = (await chat.session.scalars(select(SavedMessage.text).order_by(SavedMessage.id))).all()
+    assert texts == ["before", "again"]
 
 
 async def test_a_failed_handler_saves_nothing_even_if_the_user_is_told():

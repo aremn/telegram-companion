@@ -1,7 +1,9 @@
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 import streamlit as st
+from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
@@ -105,14 +107,22 @@ def test_persona_settings_are_saved_and_reset(app):
     assert set(saved_preferences().values()) == {""}
 
 
+def photo(color):
+    content = BytesIO()
+    Image.new("RGB", (64, 64), color).save(content, "JPEG")
+    return content.getvalue()
+
+
 def test_a_new_photo_replaces_the_old_ones_only_when_asked(tmp_path):
-    first = save_photo(tmp_path, "one.JPG", b"1", replace=True)
+    first = save_photo(tmp_path, "one.JPG", photo("red"), replace=True)
     assert first.name == "one.jpg"
-    save_photo(tmp_path, "two.png", b"2", replace=False)
+    save_photo(tmp_path, "two.png", photo("red"), replace=False)
     (tmp_path / "notes.txt").write_text("keep")
     assert len(list(tmp_path.iterdir())) == 3
-    last = save_photo(tmp_path, "../one.jpg", b"3", replace=True)
-    assert last.read_bytes() == b"3"
+    last = save_photo(tmp_path, "../one.jpg", photo("blue"), replace=True)
+    assert last.read_bytes() == photo("blue")
+    with pytest.raises(OSError):
+        save_photo(tmp_path, "broken.jpg", photo("red")[:100], replace=True)
     assert {path.name for path in tmp_path.iterdir()} == {"one.jpg", "notes.txt"}
 
 

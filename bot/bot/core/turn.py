@@ -3,7 +3,9 @@ from typing import Any
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramMigrateToChat
-from aiogram.types import Message, ReplyParameters
+from aiogram.types import Message as TelegramMessage
+from aiogram.types import ReplyParameters
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.bot.core.messaging import (
@@ -13,9 +15,13 @@ from bot.bot.core.messaging import (
     save_message,
 )
 from bot.bot.prefs import LAST_CHAT_ID_KEY
-from shared.models import MessageRole, User
+from shared.models import Message, MessageRole, User
 from shared.storage import Storage
 from shared.user_state import set_user_preference
+
+
+class ConversationGone(Exception):
+    """The user cleared the memory or edited the message while the bot was answering it."""
 
 
 @dataclass
@@ -27,6 +33,16 @@ class Turn:
     user: User
     storage: Storage
     chat_id: int
+    answered_id: int | None
+    """The message of the user the bot answers. None if it opens the conversation itself."""
+
+    async def check(self) -> None:
+        """Waiting and drawing take a while, and then nothing old may be sent or remembered."""
+        if self.answered_id is None:
+            return
+        found = select(Message.id).where(Message.id == self.answered_id)
+        if await self.session.scalar(found) is None:
+            raise ConversationGone
 
     async def say(self, text: str, reply_to: int | None = None) -> None:
         for part, entities in formatted_messages(text):
@@ -34,6 +50,7 @@ class Turn:
             reply_to = None  # only the first part is the reply
 
     async def send(self, method: Any, reply_to: int | None = None, **content: Any) -> None:
+        await self.check()
         reply = reply_to and ReplyParameters(message_id=reply_to, allow_sending_without_reply=True)
         try:
             sent = await method(chat_id=self.chat_id, reply_parameters=reply or None, **content)
@@ -46,19 +63,23 @@ class Turn:
             sent = await method(chat_id=self.chat_id, **content)
         await self.save(sent)
 
-    async def save(self, sent: Message) -> None:
+    async def save(self, sent: TelegramMessage) -> None:
         await save_message(
             self.user, sent, self.session, self.storage, self.bot, role=MessageRole.assistant
         )
 
+    async def _last_sent(self) -> Message | None:
+        here = Message.chat_id == self.chat_id
+        return await get_last_message(self.user.id, MessageRole.assistant, self.session, here)
+
     async def delete_last(self) -> None:
-        last = await get_last_message(self.user.id, MessageRole.assistant, self.session)
+        last = await self._last_sent()
         if last:
             await self.bot.delete_message(self.chat_id, last.message_telegram_id)
             await self.session.delete(last)
 
     async def edit_last(self, text: str) -> None:
-        last = await get_last_message(self.user.id, MessageRole.assistant, self.session)
+        last = await self._last_sent()
         if last:
             text, entities = formatted(text)
             await self.bot.edit_message_text(

@@ -50,7 +50,7 @@ async def user(session):
 )
 async def test_model_cannot_change_internal_preferences(session, user, key, stored):
     action = ActionSetPreference(type="set_preference", key=key, value="42")
-    await process_action(action, None, session, user, None)
+    await process_action(action, None, session, user, None, None)
     assert await get_user_preferences(session, user.id) == ({key: "42"} if stored else {})
 
 
@@ -93,7 +93,7 @@ async def test_what_the_user_told_is_in_the_next_prompt(session, user, tmp_path,
         ActionRememberFact(type="remember_fact", key="pet_name", value="Барсик"),
         ActionRememberEvent(type="remember_event", title="Сдал экзамен"),
     ):
-        await process_action(action, None, session, user, None)
+        await process_action(action, None, session, user, None, None)
     prompt = await build_system_prompt(user, session, None)
     assert "Барсик" in prompt
     assert "Сдал экзамен" in prompt

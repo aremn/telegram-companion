@@ -9,6 +9,7 @@ from bot.bot.handlers.message import clear_memory_command
 from bot.llm.agent_log import AGENT_LOG_DIR, log_agent_event
 from shared.models import MediaType, Message, MessageRole, User
 from shared.storage.local import LocalStorage
+from shared.user_state import get_user_preferences, set_user_preference
 
 
 @pytest.fixture
@@ -29,6 +30,9 @@ async def test_everything_of_the_user_is_forgotten_and_nothing_of_the_others(cha
         session.add(message)
         return stored.key
 
+    user.location, user.timezone = "Oslo", "Europe/Oslo"
+    for key in ("favourite_food", "persona_name", "last_chat_id"):
+        await set_user_preference(session, user.id, key, "1")
     private = await send_photo(user, b"private")
     shared = await send_photo(user, b"shared")
     assert await send_photo(other, b"shared") == shared
@@ -42,6 +46,8 @@ async def test_everything_of_the_user_is_forgotten_and_nothing_of_the_others(cha
     await clear_memory_command(command, session, storage)
 
     assert (await session.scalars(select(Message.user_id))).all() == [other.id]
+    assert (user.location, user.timezone) == (None, None)
+    assert set(await get_user_preferences(session, user.id)) == {"persona_name", "last_chat_id"}
     assert not storage.path(private).exists()
     assert await storage.read(shared) == b"shared"
     assert not (AGENT_LOG_DIR / f"user_{user.id}").exists()

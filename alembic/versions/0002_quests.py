@@ -215,5 +215,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DELETE FROM user_quests")
-    op.execute("DELETE FROM quests")
+    quests = sa.table("quests", sa.column("id"), sa.column("quest_key"))
+    user_quests = sa.table("user_quests", sa.column("quest_id"))
+    added = quests.c.quest_key.in_([quest["quest_key"] for quest in QUESTS])
+    ids = sa.select(quests.c.id).where(added)
+    op.execute(user_quests.delete().where(user_quests.c.quest_id.in_(ids)))
+    op.execute(quests.delete().where(added))

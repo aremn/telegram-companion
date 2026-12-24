@@ -108,7 +108,7 @@ async def take_turn(partner: User, bot: Bot, session: AsyncSession, storage: Sto
         logger.info("The conversation was stopped or reset while the reply was written")
         return
 
-    await process_response(response, bot, session, partner, storage)
+    await process_response(response, bot, session, partner, storage, said and said.id)
     if nudge:
         await set_user_preference(session, partner.id, f"{SELF_CHAT_PREFIX}nudge{nudge}", "true")
     if said:

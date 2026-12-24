@@ -10,7 +10,7 @@ from aiogram.types import (
     MessageOriginHiddenUser,
     MessageOriginUser,
 )
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from telegramify_markdown import convert, split_entities
 
@@ -63,6 +63,7 @@ async def save_message(
 ) -> None:
     saved = DbMessage(
         message_telegram_id=message.message_id,
+        chat_id=message.chat.id,
         role=role,
         text=message.text or message.caption,
         is_forward=message.forward_origin is not None,
@@ -97,11 +98,11 @@ async def save_message(
 
 
 async def get_last_message(
-    user_id: int, role: MessageRole, session: AsyncSession
+    user_id: int, role: MessageRole, session: AsyncSession, *conditions: ColumnElement[bool]
 ) -> DbMessage | None:
     return await session.scalar(
         select(DbMessage)
-        .where(DbMessage.user_id == user_id, DbMessage.role == role)
+        .where(DbMessage.user_id == user_id, DbMessage.role == role, *conditions)
         .order_by(DbMessage.id.desc())
         .limit(1)
     )

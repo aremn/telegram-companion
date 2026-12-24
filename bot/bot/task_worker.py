@@ -8,9 +8,10 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bot.bot.core.actions import process_response
+from bot.bot.core.messaging import get_last_message
 from bot.llm import generate_response
 from bot.llm.preprocessors_genai import build_history
-from shared.models import Task, TaskStatus
+from shared.models import MessageRole, Task, TaskStatus
 from shared.models import User as DbUser
 from shared.storage import Storage
 from shared.user_state import is_user_muted
@@ -67,10 +68,11 @@ async def _send(
         if await is_user_muted(session, user.id):
             return TaskStatus.cancelled
         await session.refresh(user, attribute_names=["messages"])
+        last = await get_last_message(user.id, MessageRole.user, session)
         messages = await build_history(user, storage)
         messages.append(Content(role="user", parts=[Part(text=f"[INTERNAL TASK] {task.prompt}")]))
         response = await generate_response(messages=messages, user=user, session=session)
-        errors = await process_response(response, bot, session, user, storage)
+        errors = await process_response(response, bot, session, user, storage, last and last.id)
         await session.commit()
         if errors:
             raise errors[0]

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.bot.core.media_actions import send_picture, send_selfie, send_video_note, send_voice
 from bot.bot.core.messaging import get_chat_id
-from bot.bot.core.turn import Turn
+from bot.bot.core.turn import ConversationGone, Turn
 from bot.llm.memory import add_memory, update_user_profile
 from bot.llm.response_model import (
     Action,
@@ -174,16 +174,29 @@ HANDLERS: dict[type, Callable[[Turn, Any], Awaitable[None]]] = {
 
 
 async def process_action(
-    action: Action, bot: Bot, session: AsyncSession, user: User, storage: Storage
+    action: Action,
+    bot: Bot,
+    session: AsyncSession,
+    user: User,
+    storage: Storage,
+    answered_id: int | None,
 ) -> None:
-    turn = Turn(bot, session, user, storage, await get_chat_id(user, session))
+    turn = Turn(bot, session, user, storage, await get_chat_id(user, session), answered_id)
+    await turn.check()
     await HANDLERS[type(action)](turn, action)
 
 
 async def process_response(
-    response: Response, bot: Bot, session: AsyncSession, user: User, storage: Storage
+    response: Response,
+    bot: Bot,
+    session: AsyncSession,
+    user: User,
+    storage: Storage,
+    answered_id: int | None,
 ) -> list[Exception]:
     """Each action is saved on its own, so a failed one does not undo or stop the others.
+
+    The rest is dropped when the message that is answered is no longer there.
 
     Return the errors of the failed actions.
     """
@@ -191,9 +204,14 @@ async def process_response(
     errors: list[Exception] = []
     for action in response.actions:
         try:
-            await process_action(action, bot, session, user, storage)
+            await process_action(action, bot, session, user, storage, answered_id)
             await session.commit()
             logger.info("Action %s completed for user %s", action.type, user_id)
+        except ConversationGone:
+            logger.info("The message of user %s is gone, the reply is dropped", user_id)
+            await session.rollback()
+            await session.refresh(user)
+            break
         except Exception as error:
             logger.exception("Action %s failed for user %s", action.type, user_id)
             await session.rollback()

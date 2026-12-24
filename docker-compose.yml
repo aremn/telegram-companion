@@ -15,7 +15,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "pg_isready -d ${POSTGRES_DB:-companion} -U ${POSTGRES_USER:-companion}",
+          "pg_isready -h 127.0.0.1 -d ${POSTGRES_DB:-companion} -U ${POSTGRES_USER:-companion}",
         ]
       interval: 5s
       timeout: 5s
@@ -28,7 +28,8 @@ services:
     env_file:
       - .env
     environment:
-      DB_URL: postgresql+asyncpg://${POSTGRES_USER:-companion}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-companion}
+      DB_URL: postgresql+asyncpg://${POSTGRES_USER:-companion}@postgres:5432/${POSTGRES_DB:-companion}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD} # apart, or an @ in it would break the URL
     volumes:
       - ./var:/app/var
     restart: "no"
@@ -44,7 +45,8 @@ services:
     env_file:
       - .env
     environment:
-      DB_URL: postgresql+asyncpg://${POSTGRES_USER:-companion}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-companion}
+      DB_URL: postgresql+asyncpg://${POSTGRES_USER:-companion}@postgres:5432/${POSTGRES_DB:-companion}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD} # apart, or an @ in it would break the URL
     volumes:
       - ./var:/app/var
     restart: unless-stopped
@@ -61,7 +63,8 @@ services:
     env_file:
       - .env
     environment:
-      DB_URL: postgresql+asyncpg://${POSTGRES_USER:-companion}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-companion}
+      DB_URL: postgresql+asyncpg://${POSTGRES_USER:-companion}@postgres:5432/${POSTGRES_DB:-companion}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD} # apart, or an @ in it would break the URL
     volumes:
       - ./var:/app/var
     ports:

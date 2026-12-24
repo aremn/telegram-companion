@@ -33,6 +33,7 @@ def sent_message(message_id, method, kwargs):
     media = SimpleNamespace(file_id="f")
     return SimpleNamespace(
         message_id=message_id,
+        chat=SimpleNamespace(id=kwargs.get("chat_id")),
         text=kwargs.get("text"),
         caption=kwargs.get("caption"),
         voice=media if method == "send_voice" else None,
@@ -74,7 +75,7 @@ async def chat(monkeypatch):
 
         async def run(*items):
             response = Response(actions=list(items))
-            await process_response(response, bot, session, user, FakeStorage())
+            await process_response(response, bot, session, user, FakeStorage(), None)
             return bot.sent
 
         yield SimpleNamespace(run=run, bot=bot, session=session, user=user)
