@@ -1,6 +1,6 @@
 # Telegram companion
 
-Research prototype of a stateful conversational agent. It remembers people, plans its own actions and can write first.
+R&D prototype of a stateful conversational agent on Gemini with an async Python backend. It explores which techniques make a conversation with an AI feel human. The agent remembers people, plans its own actions and can write first.
 
 ## How it works
 
