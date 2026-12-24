@@ -30,10 +30,9 @@ INSTRUCTIONS = """
 ПРАВИЛА ПРО ПЕРСОНУ:
 - Если пользователь хочет задать/сменить образ (имя/возраст/город/описание/род занятий/языки),
   сохрани это через set_preference.
-- Ключи: persona_name, persona_age, persona_city, persona_area, persona_job, persona_intro,
-  persona_bio, persona_traits, persona_languages, persona_extra_rules.
-- Можно одной записью: key=persona_profile, value=JSON с полями name, age, city, area,
-  occupation, intro, bio, traits, languages, extra_rules.
+- Ключи: persona_name, persona_age, persona_city, persona_city_in (как в «живешь в ...»), persona_area,
+  persona_job, persona_intro, persona_bio, persona_traits, persona_languages, persona_extra_rules.
+- В persona_extra_rules каждое правило на своей строке.
 - Если пользователь просит «по умолчанию»/«сброс», записывай пустые значения (""), чтобы вернулся дефолт.
 
 ПРАВИЛА ПРО ЛОКАЦИЮ/ТАЙМЗОНУ:

@@ -22,7 +22,7 @@ from shared.models import (
     User,
     UserQuest,
 )
-from shared.persona import format_persona_name, load_persona_profile
+from shared.persona import load_persona_profile
 from shared.user_state import get_user_preferences
 
 logger = logging.getLogger(__name__)
@@ -88,7 +88,7 @@ async def _apply_exchange(
     message = last_user_message.text or "[медиа]"
     state = await get_persona_state(session, user_id)
     preferences = await get_user_preferences(session, user_id)
-    persona_name = format_persona_name(load_persona_profile(preferences))
+    persona_name = load_persona_profile(preferences).name
 
     delta = await analyze_relationship_change(message, reply, state, persona_name)
     limit = _largest_gain(state)

@@ -24,21 +24,21 @@ from shared.models import (
     User,
     UserQuest,
 )
-from shared.persona import DEFAULT_PERSONA_PROFILE
+from shared.persona import PREFERENCE_PREFIX, default_persona
 
-# Preference key, label, key of the default shown as a hint, widget.
+# Field of PersonaProfile, label, widget.
 PERSONA_FIELDS = [
-    ("persona_name", "Name", "name", st.text_input),
-    ("persona_age", "Age", "age", st.text_input),
-    ("persona_city", "City (nominative)", "city", st.text_input),
-    ("persona_city_in", "City (locative, as in «живёшь в ...»)", "city_in", st.text_input),
-    ("persona_area", "Area / district", "area", st.text_input),
-    ("persona_job", "Occupation", "occupation", st.text_input),
-    ("persona_intro", "Intro (short bio line)", "intro", st.text_area),
-    ("persona_bio", "Bio / Description", None, st.text_area),
-    ("persona_traits", "Traits (comma or newline separated)", None, st.text_area),
-    ("persona_languages", "Languages", "languages", st.text_input),
-    ("persona_extra_rules", "Extra persona rules (one per line)", None, st.text_area),
+    ("name", "Name", st.text_input),
+    ("age", "Age", st.text_input),
+    ("city", "City (nominative)", st.text_input),
+    ("city_in", "City (locative, as in «живёшь в ...»)", st.text_input),
+    ("area", "Area / district", st.text_input),
+    ("job", "Occupation", st.text_input),
+    ("intro", "Intro (short bio line)", st.text_area),
+    ("bio", "Bio / Description", st.text_area),
+    ("traits", "Traits (comma separated)", st.text_area),
+    ("languages", "Languages", st.text_input),
+    ("extra_rules", "Extra persona rules (one per line)", st.text_area),
 ]
 
 PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
@@ -111,12 +111,12 @@ def _persona_settings(user_id: int, preferences: dict[str, str]) -> None:
     st.subheader("Persona Settings")
     with st.form(key=f"persona_settings_{user_id}"):
         values = {}
-        for key, label, default, widget in PERSONA_FIELDS:
-            hint = DEFAULT_PERSONA_PROFILE[default] if default else None
+        for field, label, widget in PERSONA_FIELDS:
+            key = PREFERENCE_PREFIX + field
             values[key] = widget(
                 label,
                 value=preferences.get(key, ""),
-                placeholder=None if hint is None else str(hint),
+                placeholder=getattr(default_persona(), field),
             )
         save = st.form_submit_button("Save persona settings")
     if save:
@@ -124,7 +124,7 @@ def _persona_settings(user_id: int, preferences: dict[str, str]) -> None:
         st.rerun()
 
     if st.button("Reset persona settings to defaults", key=f"reset_persona_{user_id}"):
-        save_user_preferences(user_id, {key: "" for key, *_ in PERSONA_FIELDS})
+        save_user_preferences(user_id, dict.fromkeys(values, ""))
         st.rerun()
 
 

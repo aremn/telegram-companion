@@ -16,8 +16,9 @@ from bot.bot.self_chat.service import is_started, started_partner, stop, tell_pa
 from bot.llm import generate_response
 from bot.llm.preprocessors_genai import build_history
 from bot.llm.response_model import ActionAnswerText
+from shared.config import config
 from shared.models import MessageRole, User
-from shared.self_chat import SELF_CHAT_PREFIX, SELF_CHAT_SYSTEM_PROMPT_APPEND, self_chat_role
+from shared.self_chat import SELF_CHAT_PREFIX, SELF_CHAT_SYSTEM_PROMPT_APPEND
 from shared.storage import Storage
 from shared.user_state import get_user_preferences, set_user_preference
 
@@ -83,7 +84,7 @@ async def take_turn(partner: User, bot: Bot, session: AsyncSession, storage: Sto
     answered = await get_last_message(partner.id, MessageRole.assistant, session)
     if answered and (said is None or answered.id > said.id):
         return
-    if said is None and self_chat_role() != "male":
+    if said is None and config.persona_variant != "male":
         return
 
     preferences = await get_user_preferences(session, partner.id)
@@ -132,7 +133,7 @@ async def self_chat_worker_loop(
     storage: Storage,
     check_interval: int,
 ) -> None:
-    logger.info("Self-chat worker started as %s", self_chat_role())
+    logger.info("Self-chat worker started as %s", config.persona_variant)
     while True:
         try:
             async with session_pool() as session:

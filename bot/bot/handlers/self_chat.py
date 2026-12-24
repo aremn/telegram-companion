@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.bot.self_chat import service
 from shared.config import config
-from shared.self_chat import self_chat_role
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +27,7 @@ async def self_chat_command(message: Message, session: AsyncSession) -> None:
             await service.stop(session, message.chat.id)
             text = "Self-chat остановлен"
         elif await service.start(session, message.chat.id, fresh=command == "/selfchat_reset"):
-            first = self_chat_role() == "male"
+            first = config.persona_variant == "male"
             text = "Self-chat запущен. " + (
                 "Пишу первое сообщение..." if first else "Жду сообщение от парня..."
             )

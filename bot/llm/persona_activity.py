@@ -31,8 +31,8 @@ class ActivityState(BaseModel):
 async def generate_activity_state(
     current_time: datetime,
     user_timezone: str,
+    persona_profile: PersonaProfile,
     previous_state: ActivityState | None = None,
-    persona_profile: PersonaProfile | None = None,
 ) -> ActivityState:
     logger.info(
         "generate_activity_state called with current_time=%s, timezone=%s",
@@ -68,7 +68,7 @@ async def generate_activity_state(
             - С кем: {", ".join(previous_state.people) if previous_state.people else "одна"}
             """
 
-    identity = format_persona_identity(persona_profile, include_age_suffix=True)
+    identity = format_persona_identity(persona_profile)
 
     prompt = f"""{identity} Определи, чем ты ЗАНЯТА прямо сейчас, как реальный человек.
 

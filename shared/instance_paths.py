@@ -24,9 +24,7 @@ def instance_tag(*, bot_id: int | None = None) -> str:
     if resolved_bot_id is not None:
         return f"bot_{resolved_bot_id}"
 
-    variant = (config.persona_variant or "default").strip().lower()
-    safe = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in variant)
-    return f"variant_{safe or 'default'}"
+    return f"variant_{config.persona_variant}"
 
 
 def instance_var_root(*, bot_id: int | None = None) -> Path:

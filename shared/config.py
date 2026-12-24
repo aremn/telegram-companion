@@ -1,3 +1,5 @@
+from typing import Literal
+
 from dotenv import load_dotenv
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,7 +18,9 @@ class Config(BaseSettings):
     gemini_api_key: str
     media_dir: str = Field("var/media", validation_alias="MEDIA_DIR")
     admin_password: str | None = Field(None, validation_alias="ADMIN_PASSWORD")
-    persona_variant: str = Field("female", validation_alias="BOT_PERSONA_VARIANT")
+    persona_variant: Literal["female", "male"] = Field(
+        "female", validation_alias="BOT_PERSONA_VARIANT"
+    )
     admin_telegram_ids: list[int] = Field([], validation_alias="ADMIN_TELEGRAM_IDS")
     self_chat_mode: bool = Field(False, validation_alias="BOT_SELF_CHAT_MODE")
     self_chat_partner_bot_id: int | None = Field(None, validation_alias="SELF_CHAT_PARTNER_BOT_ID")
@@ -32,8 +36,7 @@ class Config(BaseSettings):
 
     @property
     def active_bot_token(self) -> str:
-        variant = (self.persona_variant or "female").strip().lower()
-        if variant in {"male", "man", "m"} and self.bot_token_male:
+        if self.persona_variant == "male" and self.bot_token_male:
             return self.bot_token_male
         return self.bot_token
 
