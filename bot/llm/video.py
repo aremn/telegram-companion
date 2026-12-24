@@ -7,7 +7,6 @@ import tempfile
 from pathlib import Path
 
 from bot.llm.clients import genai_client
-from bot.llm.gemini import DEBUG_DIR
 from bot.llm.models import VIDEO_MODEL
 from bot.llm.reference_photos import get_reference_photo_paths
 
@@ -42,11 +41,6 @@ async def _reference_images() -> list[dict[str, str]]:
 async def _convert_to_video_note(video_bytes: bytes) -> bytes:
     if not video_bytes:
         raise ValueError("Empty video payload received for conversion.")
-
-    debug_source_path = DEBUG_DIR / "video_note_source.mp4"
-    debug_output_path = DEBUG_DIR / "video_note_output.mp4"
-    await asyncio.to_thread(debug_source_path.write_bytes, video_bytes)
-    logger.info("Saved source video to %s (%d bytes)", debug_source_path, len(video_bytes))
 
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp_dir_path = Path(tmpdir)
@@ -96,12 +90,7 @@ async def _convert_to_video_note(video_bytes: bytes) -> bytes:
             logger.error("ffmpeg failed to create video note: %s", process.stderr)
             raise RuntimeError("Video note conversion failed.")
 
-        result_bytes = await asyncio.to_thread(output_path.read_bytes)
-
-        await asyncio.to_thread(debug_output_path.write_bytes, result_bytes)
-        logger.info("Saved output video to %s (%d bytes)", debug_output_path, len(result_bytes))
-
-        return result_bytes
+        return await asyncio.to_thread(output_path.read_bytes)
 
 
 async def generate_reference_video(prompt: str, speech: str | None = None) -> bytes:

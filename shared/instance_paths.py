@@ -35,12 +35,6 @@ def instance_var_root(*, bot_id: int | None = None) -> Path:
     return root
 
 
-def debug_dir(*, bot_id: int | None = None) -> Path:
-    path = instance_var_root(bot_id=bot_id) / "debug"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
 def episodes_dir(*, bot_id: int | None = None) -> Path:
     path = instance_var_root(bot_id=bot_id) / "episodes"
     path.mkdir(parents=True, exist_ok=True)

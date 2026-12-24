@@ -1,71 +1,23 @@
 import asyncio
-import io
 import logging
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
-from google.genai.types import Content, File, FileData, Part
+from google.genai.types import Content, Part
 
-from bot.llm.clients import genai_client
 from shared.models import MediaType, MessageRole, User
 from shared.models import Message as DbMessage
 from shared.storage import Storage
 
 logger = logging.getLogger(__name__)
+MEDIA_SHOWN_FOR = timedelta(hours=1)
 HISTORY_LIMIT = 60  # messages; the model can search the older ones
-
-file_upload_locks: dict[str, asyncio.Lock] = {}
-uploaded_files_cache: dict[str, File] = {}
-
-
-def normalize_google_file_name(name: str) -> str:
-    from slugify import slugify
-
-    slug = slugify(name, separator="-")
-    return slug.strip("-")[:40].strip("-")
-
-
-async def ensure_file_uploaded(message_key: str, media_data: bytes, media_type: MediaType):
-    normalized_name = normalize_google_file_name(message_key)
-    cached = uploaded_files_cache.get(normalized_name)
-    if cached is not None:
-        logger.debug("Reusing cached uploaded file %s", normalized_name)
-        return cached
-
-    lock = file_upload_locks.setdefault(normalized_name, asyncio.Lock())
-
-    async with lock:
-        cached_inside = uploaded_files_cache.get(normalized_name)
-        if cached_inside is not None:
-            logger.debug("Reusing cached uploaded file %s", normalized_name)
-            return cached_inside
-
-        file = io.BytesIO(media_data)
-        mime_type = "image/jpeg" if media_type == MediaType.photo else "audio/wav"
-
-        try:
-            uploaded_file = await genai_client.aio.files.upload(
-                file=file,
-                config={
-                    "display_name": normalized_name,
-                    "mime_type": mime_type,
-                },
-            )
-        except Exception as exc:
-            raise ValueError(f"Error uploading file: {exc}") from exc
-
-        uploaded_files_cache[normalized_name] = uploaded_file
-        uploaded_name = uploaded_file.name or normalized_name
-        logger.debug("Uploaded file %s", uploaded_name)
-        return uploaded_file
 
 
 async def build_content_part_from_data(
     message: DbMessage,
     storage: Storage,
 ) -> Part | None:
-    message_key = f"{message.user_id}_{message.id}"
-
     if message.media_type == MediaType.sticker:
         emoji = message.text or ""
         sticker_id = message.media_file_key or "unknown_sticker"
@@ -74,33 +26,16 @@ async def build_content_part_from_data(
     if not message.media_file_key:
         return None
 
-    try:
-        media_data = await storage.read(message.media_file_key)
-    except FileNotFoundError:
-        logger.warning(
-            "Media file not found in storage (key=%s, message_id=%s). Skipping media part.",
-            message.media_file_key,
-            message.id,
-        )
-        return Part(text=f"<missing file key={message.media_file_key}>")
-
-    media_type = message.media_type
-
-    if not media_data:
+    if message.created_at < datetime.now(UTC) - MEDIA_SHOWN_FOR:
+        return Part(text=f"<some stale file of type '{message.media_type}'>")
+    if message.media_type not in {MediaType.photo, MediaType.voice, MediaType.audio}:
         return None
-
-    if message.created_at < datetime.now(UTC) - timedelta(hours=1):
-        return Part(text=f"<some stale file of type '{media_type}'>")
-
-    if media_type in [MediaType.photo, MediaType.voice, MediaType.audio]:
-        file = await ensure_file_uploaded(message_key, media_data, media_type)
-        return Part(
-            file_data=FileData(
-                file_uri=file.uri or "",
-                mime_type=file.mime_type or "",
-            )
-        )
-    return None
+    try:
+        content = await storage.read(message.media_file_key)
+    except FileNotFoundError:
+        logger.warning("The file of message %s is missing: %s", message.id, message.media_file_key)
+        return Part(text="<missing file>")
+    return Part.from_bytes(data=content, mime_type=message.mime_type)
 
 
 async def build_message_from_media_group(

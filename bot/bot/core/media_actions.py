@@ -14,8 +14,8 @@ from bot.bot.lexicon import Lexicon
 from bot.llm import generate_photo, generate_picture, generate_video_note, generate_voice
 from bot.llm.preprocessors_genai import build_messages
 from bot.llm.reference_photos import (
-    get_reference_photo_contents_for_paths,
     get_reference_photo_paths,
+    reference_photo_parts,
 )
 from bot.llm.response_model import (
     ActionAnswerVoice,
@@ -54,9 +54,11 @@ async def send_video_note(turn: Turn, action: ActionSendMyVideoNote) -> None:
 
 
 async def send_picture(turn: Turn, action: ActionSendPicture) -> None:
-    prompt = f"{action.prompt}\nAspect ratio: {action.aspect_ratio}."
     picture = await _generated(
-        turn, action, generate_picture(prompt), Lexicon.PHOTO_GENERATION_FAILED_MESSAGE
+        turn,
+        action,
+        generate_picture(action.prompt, action.aspect_ratio),
+        Lexicon.PHOTO_GENERATION_FAILED_MESSAGE,
     )
     if picture:
         await _send_photo(turn, action, "picture", picture)
@@ -84,7 +86,7 @@ async def send_selfie(turn: Turn, action: ActionSendMyPhoto) -> None:
         generate_photo(
             turn.user.id,
             action.prompt,
-            await get_reference_photo_contents_for_paths(paths),
+            reference_photo_parts(paths),
             await build_messages(messages.all(), turn.storage),
             action.aspect_ratio,
         ),

@@ -47,7 +47,7 @@ async def test_media_is_sent_or_the_user_is_told_why_not(
     chat, monkeypatch, action, generator, result, method
 ):
     monkeypatch.setattr(media_actions, "get_reference_photo_paths", lambda _: [Path("me.jpg")])
-    monkeypatch.setattr(media_actions, "get_reference_photo_contents_for_paths", returns([]))
+    monkeypatch.setattr(media_actions, "reference_photo_parts", returns([]))
     monkeypatch.setattr(media_actions, generator, returns(result))
     assert [m for m, _ in await chat.run(action)] == [method]
     monkeypatch.setattr(media_actions, generator, returns(RuntimeError("model is down")))

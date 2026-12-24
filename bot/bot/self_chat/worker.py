@@ -7,6 +7,7 @@ import secrets
 from datetime import UTC, datetime
 
 from aiogram import Bot
+from google.genai.types import Content, Part
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -19,7 +20,7 @@ from bot.bot.self_chat.bridge import (
 )
 from bot.llm import generate_response
 from bot.llm.preprocessors_genai import build_history
-from bot.llm.response_model import ActionAnswerText
+from bot.llm.response_model import ActionAnswerText, Response
 from shared.config import config
 from shared.models import MessageRole, User, UserPreference
 from shared.self_chat import (
@@ -62,7 +63,7 @@ _SELF_CHAT_INTRO_SCENES: tuple[str, ...] = (
 )
 
 
-def _build_self_chat_intro_prompt(_chat_id: int) -> str:
+def _build_self_chat_intro_prompt() -> str:
     scene = secrets.choice(_SELF_CHAT_INTRO_SCENES)
     return f"""
 {scene}
@@ -127,6 +128,16 @@ async def _load_self_chat_user_ids(session: AsyncSession) -> list[int]:
     return [int(value) for value in rows if value is not None]
 
 
+async def _tell_the_other_bot(response: Response, chat_id: int) -> None:
+    """Telegram does not deliver messages of one bot to another."""
+    texts = [a.text for a in response.actions if isinstance(a, ActionAnswerText) and a.text]
+    now = int(datetime.now(UTC).timestamp())
+    for number, text in enumerate(texts):
+        await write_message_to_other_bot_db(
+            text=text, chat_id=chat_id, telegram_message_id=0, created_at_ts=now + number
+        )
+
+
 async def _maybe_initiate_empty_dialogue(
     user: User,
     bot: Bot,
@@ -151,9 +162,7 @@ async def _maybe_initiate_empty_dialogue(
     if preferences.get(intro_key) == "true":
         return True
 
-    from google.genai.types import Content, Part
-
-    prompt = _build_self_chat_intro_prompt(chat_id)
+    prompt = _build_self_chat_intro_prompt()
     messages = [Content(role="user", parts=[Part(text=prompt)])]
 
     response = await generate_response(
@@ -182,19 +191,7 @@ async def _maybe_initiate_empty_dialogue(
         await session.commit()
         return True
 
-    bridge_ts = int(datetime.now(UTC).timestamp())
-    bridge_offset = 0
-    for action in response.actions:
-        if not isinstance(action, ActionAnswerText) or not action.text:
-            continue
-        await write_message_to_other_bot_db(
-            text=action.text,
-            chat_id=chat_id,
-            telegram_message_id=0,
-            created_at_ts=bridge_ts + bridge_offset,
-        )
-        bridge_offset += 1
-
+    await _tell_the_other_bot(response, chat_id)
     await session.commit()
     return True
 
@@ -283,19 +280,7 @@ async def _process_user(user: User, bot: Bot, session: AsyncSession, storage: St
             logger.warning("Failed to stop other bot self-chat after farewell: %s", exc)
         return
 
-    bridge_ts = int(datetime.now(UTC).timestamp())
-    bridge_offset = 0
-    for action in response.actions:
-        if not isinstance(action, ActionAnswerText) or not action.text:
-            continue
-        await write_message_to_other_bot_db(
-            text=action.text,
-            chat_id=chat_id,
-            telegram_message_id=0,
-            created_at_ts=bridge_ts + bridge_offset,
-        )
-        bridge_offset += 1
-
+    await _tell_the_other_bot(response, chat_id)
     await session.commit()
 
 
@@ -325,10 +310,7 @@ async def self_chat_worker_loop(
                         await _process_user(user, bot, session, storage)
                     except Exception as exc:
                         logger.error("Self-chat user %s failed: %s", user_id, exc, exc_info=True)
-                        try:
-                            await session.rollback()
-                        except Exception:
-                            pass
+                        await session.rollback()
         except Exception as exc:
             logger.error("Self-chat worker error: %s", exc, exc_info=True)
         finally:
