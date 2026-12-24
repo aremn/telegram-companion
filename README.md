@@ -28,6 +28,24 @@ flowchart LR
 
 Python 3.13, aiogram, SQLAlchemy, PostgreSQL, Alembic, Gemini and Streamlit.
 
+## Which techniques work
+
+[`evals/techniques.py`](evals/techniques.py) takes one technique out of the prompt and lets both versions answer the same 12 conversations, twice each. A judge model reads the two without knowing which is which, in both orders, and says where the bot seems more like a person.
+
+| Compared with the full bot | Judge prefers the full bot | Wins, draws, losses | p | Replies with a question |
+| --- | --- | --- | --- | --- |
+| The same bot again (control) | 46% | 6, 10, 8 | 0.79 | 26% |
+| No style rules | 69% | 14, 5, 5 | 0.06 | 56% |
+| No persona | 21% | 2, 6, 16 | 0.001 | 27% |
+| No current activity | 48% | 8, 7, 9 | 1.00 | 33% |
+
+- The control is close to a draw, so the judge does not prefer a version by itself.
+- Style rules halve the number of questions, from 56% to 27% of replies. The judge probably likes that, but 24 pairs are too few to be sure.
+- What the persona "does right now" makes no difference that the judge can see.
+- **The persona makes the bot seem less human.** Which part of it costs the most is not measured yet. One part stays whatever the score: asked "are you a bot?", the version with the persona admits it and the version without it denies it. That question is in only 2 of the 24 pairs, so it does not explain the result.
+
+One chat model, one judge model, no human raters. The conversations are short, in Russian, and the user's lines are fixed. All replies are in [`evals/results.json`](evals/results.json).
+
 ## Run
 
 Copy `.env.example` to `.env` and fill in the bot token, Gemini key, database password and admin password.
@@ -57,6 +75,7 @@ uv run pytest
 | `bot/llm/` | Model clients, prompts, action schemas and tools |
 | `shared/` | Database models, settings, personas and storage |
 | `alembic/` | Migrations |
+| `evals/` | The comparison of techniques |
 | `admin/` | Conversation and task administration |
 
 ## Limits
