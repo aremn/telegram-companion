@@ -103,11 +103,7 @@ async def clear_memory_command(message: Message, session: AsyncSession, storage:
 
     user = await session.scalar(select(DbUser).where(DbUser.telegram_id == message.from_user.id))
     if user:
-        files = await session.scalars(
-            select(DbMessage.media_file_key).where(DbMessage.user_id == user.id)
-        )
-        files = files.all()
-        await wipe_user_conversation_state(session, user)
+        files = await wipe_user_conversation_state(session, user)
         await session.commit()
         await delete_unused_files(session, storage, files)
     await message.answer(Lexicon.MEMORY_CLEARED_MESSAGE)
@@ -197,6 +193,7 @@ async def handle_edited_message(message: Message, session: AsyncSession, storage
     user = await session.scalar(select(DbUser).where(DbUser.telegram_id == message.from_user.id))
     if not user:
         return
+    await lock_history(session, user)
     edited_id = await session.scalar(
         select(DbMessage.id).where(
             DbMessage.user_id == user.id,
@@ -208,7 +205,6 @@ async def handle_edited_message(message: Message, session: AsyncSession, storage
         logger.warning("Edited message %s not found in DB", message.message_id)
         return
 
-    await lock_history(session, user)
     result = await session.execute(
         delete(DbMessage)
         .where(DbMessage.user_id == user.id, DbMessage.id >= edited_id)

@@ -5,8 +5,9 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-os.environ.setdefault("TELEGRAM_BOT_TOKEN", f"{123456789}:{secrets.token_urlsafe(27)}")
-os.environ.setdefault("GEMINI_API_KEY", secrets.token_urlsafe(32))
+# Not setdefault(): the files of a user belong to the bot of the token, and the tests delete them.
+os.environ["TELEGRAM_BOT_TOKEN"] = f"{123456789}:{secrets.token_urlsafe(27)}"
+os.environ["GEMINI_API_KEY"] = secrets.token_urlsafe(32)
 os.environ.setdefault("DB_URL", "sqlite+aiosqlite:///:memory:")
 
 # The settings above must exist before the bot is imported.

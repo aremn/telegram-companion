@@ -26,9 +26,14 @@ async def lock_history(session: AsyncSession, user: User) -> None:
 
 async def wipe_user_conversation_state(
     session: AsyncSession, user: User, *, bot_id: int | None = None
-) -> None:
-    """Forget the conversation with a user. The files are those of this bot unless another is given."""
+) -> list[str | None]:
+    """Forget the conversation with a user. The files are those of this bot unless another is given.
+
+    Return the media of the messages for `delete_unused_files`.
+    """
     await lock_history(session, user)
+    media = await session.scalars(select(Message.media_file_key).where(Message.user_id == user.id))
+    media = list(media)
     for model in (Message, PersonaState, UserQuest, Task, UserMute):
         await session.execute(delete(model).where(model.user_id == user.id))
     user.processing_started_at_ts = None
@@ -47,6 +52,7 @@ async def wipe_user_conversation_state(
         (directory(bot_id=bot_id) / f"{user.id}.json").unlink(missing_ok=True)
     logs = instance_var_root(bot_id=bot_id) / "agent_logs" / f"user_{user.id}"
     shutil.rmtree(logs, ignore_errors=True)
+    return media
 
 
 async def delete_unused_files(

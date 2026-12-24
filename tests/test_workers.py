@@ -170,14 +170,15 @@ async def test_a_task_is_done_after_an_edit_but_not_after_the_memory_is_cleared(
             else:
                 await session.execute(delete(SavedMessage))
                 edited = True
-        return Response(actions=[{"type": "answer_text", "text": "reminder"}])
+                return Response(actions=[{"type": "answer_text", "text": "after an edit"}])
+        return Response(actions=[{"type": "answer_text", "text": "after clearing"}])
 
     async with pool.begin() as session:
         await receive(session, await session.scalar(select(User.id)))
     monkeypatch.setattr(task_worker, "generate_response", generate)
     monkeypatch.setattr(task_worker, "build_history", AsyncMock(return_value=[]))
     await process_pending_tasks(bot, pool, FakeStorage())
-    assert bot.sent == [("send_message", "reminder")]
+    assert bot.sent == [("send_message", "after an edit")]
 
 
 @with_database
