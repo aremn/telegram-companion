@@ -7,6 +7,8 @@ class Lexicon:
     PHOTO_GENERATION_FAILED_MESSAGE = (
         "что-то с фоткой сломалось. давай попробуем позже или попроси картинку"
     )
+    VOICE_GENERATION_FAILED_MESSAGE = "голосовое не записалось, сорян. давай пока текстом."
+    VIDEO_GENERATION_FAILED_MESSAGE = "не получилось собрать кружок, сорян. давай пока текстом."
     START_CHAT_MESSAGE = "Начинаем новый диалог"
     ANALYSIS_GENERATING_MESSAGE = "Выполняется анализ диалога, подождите..."
     PROCESSING_VOICE_MESSAGE = "Распознавание речи"
