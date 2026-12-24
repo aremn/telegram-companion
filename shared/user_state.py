@@ -7,6 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.models import UserMute, UserPreference
 
+# They decide where the bot sends messages and which files it reads.
+_INTERNAL_PREFERENCES = ("last_chat_id", "persona_reference_", "self_chat_")
+
+
+def is_internal_preference(key: str) -> bool:
+    return key.strip().lower().startswith(_INTERNAL_PREFERENCES)
+
 
 def _now_ts() -> int:
     return int(datetime.now(UTC).timestamp())

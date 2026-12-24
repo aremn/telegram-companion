@@ -1,12 +1,12 @@
 import asyncio
-from ast import literal_eval
+import hmac
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
 import pandas as pd
 import streamlit as st
@@ -39,7 +39,6 @@ class View(StrEnum):
 
 
 STATE_ATTRIBUTES = {
-    "password": "",
     "view": View.USERS,
 }
 
@@ -60,10 +59,14 @@ def initialize_session_state_from_query_params():
     for param in VIEW_SPECIFIC_ATTRIBUTES.get(view, []):
         value = st.query_params.get(param)
         if value:
-            try:
-                st.session_state[f"_init_{param}"] = literal_eval(value)
-            except (ValueError, SyntaxError):
-                st.session_state[f"_init_{param}"] = value
+            st.session_state[f"_{param}"] = int(value) if param == "user_id" else value
+
+
+def _open_selected(table: str, targets: list[dict[str, Any]], view: View) -> None:
+    rows = st.session_state[table].selection.rows
+    if rows:
+        st.session_state.update(targets[rows[0]])
+        st.session_state["_view"] = view
 
 
 def update_query_params():
@@ -233,8 +236,6 @@ def _get_media_data_uri(media_file_key: str, mime_type: str | None) -> str | Non
 def users_view():
     st.title("Users")
 
-    password = st.session_state.get("_password", "")
-
     with db_session_scope() as session:
         session_date_expr = _session_date_expr(session, Message.created_at_ts)
 
@@ -281,7 +282,6 @@ def users_view():
 
         users_data.append(
             {
-                "link": f"/?password={password}&view={View.SESSIONS}&user_id={user_stats.id}",
                 "id": user_stats.id,
                 "telegram_id": user_stats.telegram_id,
                 "name": display_name,
@@ -298,7 +298,6 @@ def users_view():
     st.dataframe(
         users_data,
         column_config={
-            "link": st.column_config.LinkColumn("->", width="small", display_text="Open"),
             "id": st.column_config.NumberColumn("ID", width=60),
             "telegram_id": st.column_config.NumberColumn("Telegram ID", width=120),
             "name": st.column_config.TextColumn("Name", width="medium"),
@@ -312,6 +311,14 @@ def users_view():
         },
         hide_index=True,
         use_container_width=True,
+        key="users_table",
+        selection_mode="single-row",
+        on_select=partial(
+            _open_selected,
+            "users_table",
+            [{"_user_id": row["id"]} for row in users_data],
+            View.SESSIONS,
+        ),
     )
 
 
@@ -319,7 +326,6 @@ def sessions_view():
     st.title("Sessions")
 
     user_id = st.session_state.get("_user_id")
-    password = st.session_state.get("_password", "")
 
     if user_id is not None:
         show_user_info(user_id)
@@ -376,7 +382,6 @@ def sessions_view():
 
         sessions_data.append(
             {
-                "link": f"/?password={password}&view={View.MESSAGES}&user_id={target_user_id}&session_date='{s.session_date}'",
                 "date": s.session_date,
                 "messages": s.message_count,
                 "started": datetime.fromtimestamp(s.first_message_ts, tz=UTC)
@@ -390,10 +395,10 @@ def sessions_view():
             }
         )
 
+    targets = [{"_user_id": target_user_id, "_session_date": row["date"]} for row in sessions_data]
     st.dataframe(
         sessions_data,
         column_config={
-            "link": st.column_config.LinkColumn("->", width="small", display_text="Open"),
             "date": st.column_config.TextColumn("Date", width="small"),
             "messages": st.column_config.NumberColumn("Messages", width=80),
             "started": st.column_config.DatetimeColumn("Started", format="HH:mm:ss"),
@@ -403,6 +408,9 @@ def sessions_view():
         },
         hide_index=True,
         use_container_width=True,
+        key="sessions_table",
+        selection_mode="single-row",
+        on_select=partial(_open_selected, "sessions_table", targets, View.MESSAGES),
     )
 
 
@@ -411,7 +419,6 @@ def messages_view():
 
     user_id = st.session_state.get("_user_id")
     session_date = st.session_state.get("_session_date")
-    password = st.session_state.get("_password", "")
 
     if user_id is not None:
         show_user_info(user_id)
@@ -454,10 +461,7 @@ def messages_view():
         }
 
         if include_user_column and msg.user_id:
-            display_text = f"user_{msg.user_id}"
-            row["user"] = (
-                f"/?password={password}&view={View.SESSIONS}&user_id={msg.user_id}&display={quote(display_text, safe='@-_')}"
-            )
+            row["user"] = msg.user_id
 
         messages_data.append(row)
 
@@ -474,11 +478,7 @@ def messages_view():
     }
 
     if include_user_column:
-        column_config["user"] = st.column_config.LinkColumn(
-            "User",
-            width="small",
-            display_text=r"user_id=(\d+)",
-        )
+        column_config["user"] = st.column_config.NumberColumn("User ID", width=80)
 
     highlight_bg = "rgba(61, 157, 243, 0.16)"
 
@@ -833,17 +833,13 @@ def sidebar_filters():
                     display = str(user.telegram_id)
                 user_displays[user.id] = display
 
-        init_user_id = st.session_state.pop("_init_user_id", None)
-        current_user_id = st.session_state.get("_user_id", init_user_id)
-        current_index = None
-        if current_user_id in user_ids:
-            current_index = user_ids.index(current_user_id)
-
+        if st.session_state.get("_user_id") not in user_ids:
+            st.session_state["_user_id"] = None
         st.selectbox(
             "User",
             user_ids,
             key="_user_id",
-            index=current_index,
+            index=None,
             format_func=lambda x: user_displays.get(x, str(x)),
         )
 
@@ -860,19 +856,13 @@ def sidebar_filters():
             )
             date_options = [d[0] for d in dates if d[0]]
 
-        init_session_date = st.session_state.pop("_init_session_date", None)
-        current_date = st.session_state.get("_session_date", init_session_date)
-        if current_date:
-            current_date = str(current_date).strip("'\"")
-        current_index = None
-        if current_date in date_options:
-            current_index = date_options.index(current_date)
-
+        if st.session_state.get("_session_date") not in date_options:
+            st.session_state["_session_date"] = None
         st.selectbox(
             "Session Date",
             date_options,
             key="_session_date",
-            index=current_index,
+            index=None,
         )
 
 
@@ -900,7 +890,9 @@ def main():
             if not st.session_state.get("_password"):
                 st.warning("Enter password to continue")
                 return
-            if st.session_state.get("_password") != config.admin_password:
+            if not hmac.compare_digest(
+                st.session_state["_password"].encode(), config.admin_password.encode()
+            ):
                 st.error("Invalid password")
                 return
 

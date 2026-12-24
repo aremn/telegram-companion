@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 from datetime import UTC, datetime
@@ -28,6 +27,7 @@ from bot.llm.response_model import (
     ToolToolsList,
     ToolUserContext,
 )
+from bot.llm.web_search import search_web
 from shared.models import MessageRole, PersonaState
 from shared.persona import (
     build_persona_rules_text,
@@ -149,7 +149,7 @@ async def _tool_user_context(user, session) -> str:
             if persona_state and getattr(persona_state, "relationship_stage", None)
             else None,
         },
-        "activity": format_activity_context(load_latest_activity()),
+        "activity": format_activity_context(load_latest_activity(user.id)),
     }
     return json.dumps(payload, ensure_ascii=False)
 
@@ -191,7 +191,7 @@ async def execute_tool(tool: Tool, *, user, session) -> dict[str, str]:
         if isinstance(tool, ToolGoogleSearch):
             return {
                 "tool_name": tool.type,
-                "output": "погода в москве 12 с половиной градусов",
+                "output": await search_web(tool.query),
             }
         if isinstance(tool, ToolPersonaRules):
             preferences = await get_user_preferences(session, user.id)
@@ -256,9 +256,5 @@ async def execute_tool(tool: Tool, *, user, session) -> dict[str, str]:
 
 
 async def execute_tools(tools: list[Tool], *, user, session) -> list[dict[str, str]]:
-    if not tools:
-        return []
-    results = await asyncio.gather(
-        *[execute_tool(tool, user=user, session=session) for tool in tools]
-    )
-    return list(results)
+    # One after another: a database session does not support concurrent queries.
+    return [await execute_tool(tool, user=user, session=session) for tool in tools]

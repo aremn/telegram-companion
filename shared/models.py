@@ -116,7 +116,7 @@ class User(BaseWithTimestamp):
     messages: Mapped[list[Message]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
-        order_by="Message.created_at_ts",
+        order_by="Message.id",
         lazy="selectin",
         init=False,
         passive_deletes=True,

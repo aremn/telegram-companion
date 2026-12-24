@@ -84,10 +84,13 @@ async def _prepare_picture_generation_contents(
     return contents, prompt_text
 
 
-async def _request_photo_generation(contents: list[Content]) -> genai.types.GenerateContentResponse:
+async def _request_photo_generation(
+    contents: list[Content], aspect_ratio: str | None = None
+) -> genai.types.GenerateContentResponse:
     response = await genai_client.aio.models.generate_content(
         config=genai.types.GenerateContentConfig(
             response_modalities=["IMAGE"],
+            image_config=genai.types.ImageConfig(aspect_ratio=aspect_ratio),
             safety_settings=SAFETY_SETTINGS_TO_DISABLE_FILTERS,
         ),
         model="gemini-3-pro-image-preview",
@@ -157,7 +160,8 @@ def _log_photo_generation_failure(
 async def generate_my_photo(
     messages: list[Content],
     prompt: str,
-    reference_contents: list[Content] | None = None,
+    reference_contents: list[Content],
+    aspect_ratio: str,
 ) -> bytes:
     contents, prompt_text, reference_count = await _prepare_photo_generation_contents(
         messages, prompt, reference_contents
@@ -168,7 +172,7 @@ async def generate_my_photo(
         reference_count,
         len(messages),
     )
-    response = await _request_photo_generation(contents)
+    response = await _request_photo_generation(contents, aspect_ratio)
     raise_if_blocked(response)
     candidates = list(response.candidates or [])
     image_bytes = _extract_candidate_image_bytes(candidates)

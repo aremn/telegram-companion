@@ -9,7 +9,7 @@ from aiogram.types import BufferedInputFile, InputMediaPhoto, Message
 from aiogram.utils.chat_action import ChatActionSender
 from sqlalchemy import and_, delete, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession
 from telegramify_markdown import customize, markdownify
 
 from bot.bot.core.messaging import save_message
@@ -17,12 +17,9 @@ from bot.bot.core.relationship import (
     _calculate_relationship_stage,
     unlock_available_quests,
 )
-from bot.bot.core.reset import wipe_user_conversation_state_scoped
+from bot.bot.core.reset import wipe_user_conversation_state
 from bot.bot.lexicon import Lexicon
 from bot.llm.reference_photos import get_reference_photo_paths
-from shared.config import config
-from shared.db import async_engine_kwargs
-from shared.instance_paths import instance_bot_id
 from shared.models import Message as DbMessage
 from shared.models import (
     Mood,
@@ -33,7 +30,6 @@ from shared.models import (
     UserQuest,
 )
 from shared.models import User as DbUser
-from shared.sqlite_pragmas import configure_sqlite_pragmas_for_engine
 from shared.storage import Storage
 
 logger = logging.getLogger(__name__)
@@ -140,79 +136,10 @@ async def clear_memory_command(message: Message, session: AsyncSession):
     if not message.from_user:
         return
 
-    telegram_id = int(message.from_user.id)
-    partner_bot_id = (
-        int(config.self_chat_partner_bot_id) if config.self_chat_partner_bot_id else None
-    )
-    self_bot_id = instance_bot_id()
-
-    telegram_ids_to_wipe = {telegram_id}
-    if partner_bot_id:
-        telegram_ids_to_wipe.add(partner_bot_id)
-    if self_bot_id:
-        telegram_ids_to_wipe.add(int(self_bot_id))
-
-    for tid in sorted(telegram_ids_to_wipe):
-        user = await session.scalar(select(DbUser).where(DbUser.telegram_id == tid))
-        if user:
-            await wipe_user_conversation_state_scoped(session, user)
-
-    try:
+    user = await session.scalar(select(DbUser).where(DbUser.telegram_id == message.from_user.id))
+    if user:
+        await wipe_user_conversation_state(session, user)
         await session.commit()
-    except Exception as exc:
-        logger.warning(
-            "Failed to commit clear_memory for telegram_id=%s: %s", telegram_id, exc, exc_info=True
-        )
-        try:
-            await session.rollback()
-        except Exception:
-            pass
-        await message.answer(
-            markdownify(
-                "не смогла очистить память (база занята). попробуй еще раз через пару секунд"
-            )
-        )
-        return
-
-    other_db_url = (config.other_bot_db_url or "").strip()
-    if other_db_url and other_db_url != config.database_url:
-        try:
-            other_engine = create_async_engine(
-                other_db_url,
-                **async_engine_kwargs(other_db_url),
-            )
-            configure_sqlite_pragmas_for_engine(other_engine.sync_engine)
-            other_session_pool = async_sessionmaker(other_engine, expire_on_commit=False)
-
-            other_bot_id = partner_bot_id
-            other_telegram_ids_to_wipe = {telegram_id}
-            if partner_bot_id:
-                other_telegram_ids_to_wipe.add(partner_bot_id)
-            if self_bot_id:
-                other_telegram_ids_to_wipe.add(int(self_bot_id))
-
-            async with other_session_pool() as other_session:
-                for tid in sorted(other_telegram_ids_to_wipe):
-                    other_user = await other_session.scalar(
-                        select(DbUser).where(DbUser.telegram_id == tid)
-                    )
-                    if not other_user:
-                        continue
-                    await wipe_user_conversation_state_scoped(
-                        other_session,
-                        other_user,
-                        wipe_files=bool(other_bot_id),
-                        bot_id=other_bot_id,
-                    )
-                await other_session.commit()
-        except Exception as exc:
-            logger.warning("Failed to clear other bot DB for telegram_id=%s: %s", telegram_id, exc)
-        finally:
-            try:
-                await other_engine.dispose()
-            except Exception:
-                pass
-
     await message.answer(markdownify(Lexicon.MEMORY_CLEARED_MESSAGE))
 
 

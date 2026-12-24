@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import Message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +14,8 @@ from shared.config import config
 logger = logging.getLogger(__name__)
 
 router = Router(name="self-chat")
+# These commands clear the shared conversation and move it to another chat.
+router.message.filter(F.from_user.id.in_(config.admin_telegram_ids))
 
 
 @router.message(Command("selfchat"))

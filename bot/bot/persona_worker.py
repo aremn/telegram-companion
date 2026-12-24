@@ -227,11 +227,11 @@ async def update_persona_state_for_user(
                 last_day_summary=(
                     f"{new_state.status_note} | goal: {new_state.mini_goal} | vibe: {new_state.emotion_nuance} | place: {new_state.place} | people: {', '.join(new_state.people) if new_state.people else 'одна'}"
                 ),
-                last_updated_ts=now_ts,
                 closeness=5,
                 trust=5,
                 affection=5,
             )
+            persona_state.last_updated_ts = now_ts
             session.add(persona_state)
 
         await session.flush()

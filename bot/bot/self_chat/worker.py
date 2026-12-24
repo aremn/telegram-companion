@@ -150,14 +150,14 @@ async def _maybe_initiate_empty_dialogue(
         select(DbMessage)
         .where(DbMessage.user_id == user_id)
         .where(DbMessage.role == MessageRole.user)
-        .order_by(DbMessage.created_at_ts.desc())
+        .order_by(DbMessage.id.desc())
         .limit(1)
     )
     last_assistant_msg = await session.scalar(
         select(DbMessage)
         .where(DbMessage.user_id == user_id)
         .where(DbMessage.role == MessageRole.assistant)
-        .order_by(DbMessage.created_at_ts.desc())
+        .order_by(DbMessage.id.desc())
         .limit(1)
     )
 
@@ -245,19 +245,19 @@ async def _process_user(user: User, bot: Bot, session: AsyncSession, storage: St
         select(DbMessage)
         .where(DbMessage.user_id == user_id)
         .where(DbMessage.role == MessageRole.user)
-        .order_by(DbMessage.created_at_ts.desc())
+        .order_by(DbMessage.id.desc())
         .limit(1)
     )
     last_assistant_msg = await session.scalar(
         select(DbMessage)
         .where(DbMessage.user_id == user_id)
         .where(DbMessage.role == MessageRole.assistant)
-        .order_by(DbMessage.created_at_ts.desc())
+        .order_by(DbMessage.id.desc())
         .limit(1)
     )
 
     if last_user_msg and last_assistant_msg:
-        if last_assistant_msg.created_at_ts >= last_user_msg.created_at_ts:
+        if last_assistant_msg.id > last_user_msg.id:
             return
 
     if not last_user_msg:

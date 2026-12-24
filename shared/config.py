@@ -11,11 +11,10 @@ class Config(BaseSettings):
     database_url: str = Field(..., validation_alias="DB_URL")
     other_bot_db_url: str | None = Field(None, validation_alias="OTHER_BOT_DB_URL")
     gemini_api_key: str
-    openai_api_key: str | None = Field(None, validation_alias="OPENAI_API_KEY")
-    replicate_api_token: str | None = Field(None, validation_alias="REPLICATE_API_TOKEN")
     media_dir: str = Field("var/media", validation_alias="MEDIA_DIR")
     admin_password: str | None = Field(None, validation_alias="ADMIN_PASSWORD")
     persona_variant: str = Field("female", validation_alias="BOT_PERSONA_VARIANT")
+    admin_telegram_ids: list[int] = Field([], validation_alias="ADMIN_TELEGRAM_IDS")
     self_chat_mode: bool = Field(False, validation_alias="BOT_SELF_CHAT_MODE")
     self_chat_partner_bot_id: int | None = Field(None, validation_alias="SELF_CHAT_PARTNER_BOT_ID")
     reference_photos_dir: str | None = Field(

@@ -3,7 +3,7 @@ import logging
 from datetime import UTC, datetime
 
 from aiogram import Bot
-from sqlalchemy import or_, update
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bot.bot.core.reply import reply
@@ -21,10 +21,7 @@ async def claim_users(session_pool: async_sessionmaker[AsyncSession], now_ts: in
         claimed = await session.scalars(
             update(User)
             .where(
-                or_(
-                    User.processing_started_at_ts.is_(None),
-                    User.processing_started_at_ts <= User.last_updated_at_ts,
-                ),
+                User.processing_started_at_ts.is_(None),  # every new message clears it
                 User.last_updated_at_ts + DEBOUNCE_SLEEP_SECONDS < now_ts,
             )
             .values(processing_started_at_ts=now_ts)

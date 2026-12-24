@@ -27,6 +27,7 @@ from bot.llm import (
     generate_video_note,
     generate_voice,
 )
+from bot.llm.preprocessors_genai import build_messages
 from bot.llm.reference_photos import (
     get_reference_photo_contents_for_paths,
     get_reference_photo_paths,
@@ -54,7 +55,12 @@ from bot.llm.response_model import (
 from shared.models import Message as DbMessage
 from shared.models import MessageRole, Mood, PersonaState, Task, TaskStatus
 from shared.storage import Storage
-from shared.user_state import get_user_preferences, set_user_mute, set_user_preference
+from shared.user_state import (
+    get_user_preferences,
+    is_internal_preference,
+    set_user_mute,
+    set_user_preference,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -180,9 +186,11 @@ async def process_action(
 
         reference_contents = await get_reference_photo_contents_for_paths(reference_paths)
         photo_bytes = await generate_photo(
+            user.id,
             action.prompt,
-            reference_paths,
             reference_contents,
+            await build_messages(relevant_messages, storage),
+            action.aspect_ratio,
         )
         if not photo_bytes:
             logger.error("Failed to generate photo")
@@ -416,6 +424,9 @@ async def process_action(
         return
 
     if isinstance(action, ActionSetPreference):
+        if is_internal_preference(action.key):
+            logger.warning("The model tried to change %s of user %s", action.key, user.id)
+            return
         await set_user_preference(session, user.id, action.key, action.value)
         logger.info(
             "Stored preference for user %s: %s=%s", user.telegram_id, action.key, action.value

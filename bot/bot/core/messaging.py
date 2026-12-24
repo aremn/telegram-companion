@@ -7,7 +7,7 @@ from aiogram import Bot
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest, TelegramMigrateToChat
 from aiogram.types import BufferedInputFile, Message
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from telegramify_markdown import markdownify
 
@@ -163,7 +163,15 @@ async def save_message(
     await session.flush()
 
     if role == MessageRole.user:
-        user.last_updated_at_ts = int(datetime.now(UTC).timestamp())
+        # Clearing the claim also covers a worker that claimed the user a moment ago.
+        await session.execute(
+            update(DbUser)
+            .where(DbUser.id == user.id)
+            .values(
+                last_updated_at_ts=int(datetime.now(UTC).timestamp()),
+                processing_started_at_ts=None,
+            )
+        )
 
 
 async def get_last_assistant_message(user_id: int, session: AsyncSession):
@@ -171,7 +179,7 @@ async def get_last_assistant_message(user_id: int, session: AsyncSession):
         select(DbMessage)
         .where(DbMessage.user_id == user_id)
         .where(DbMessage.role == MessageRole.assistant)
-        .order_by(DbMessage.created_at_ts.desc())
+        .order_by(DbMessage.id.desc())
         .limit(1)
     )
 
@@ -181,7 +189,7 @@ async def get_last_user_message(user_id: int, session: AsyncSession):
         select(DbMessage)
         .where(DbMessage.user_id == user_id)
         .where(DbMessage.role == MessageRole.user)
-        .order_by(DbMessage.created_at_ts.desc())
+        .order_by(DbMessage.id.desc())
         .limit(1)
     )
 

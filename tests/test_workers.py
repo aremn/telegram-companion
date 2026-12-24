@@ -2,16 +2,20 @@
 
 import asyncio
 import os
+import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from aiogram.types import Chat, Message
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from bot.bot import task_worker
+from bot.bot.core.messaging import save_message
 from bot.bot.task_worker import claim_task, process_pending_tasks
 from bot.bot.worker import claim_users
-from shared.models import Base, Task, TaskStatus, User
+from shared.models import Base, MessageRole, Task, TaskStatus, User
 
 NOW = 1_000_000
 
@@ -45,6 +49,17 @@ async def add_users(pool, count, **values):
         return [user.id for user in users]
 
 
+async def receive(session, user_id):
+    message = Message(
+        message_id=1,
+        date=datetime.now(UTC),
+        chat=Chat(id=1, type="private"),
+        text="Hello",
+    )
+    user = await session.get_one(User, user_id)
+    await save_message(user, message, session, None, role=MessageRole.user)
+
+
 async def add_tasks(pool, count, scheduled_at_ts=NOW - 5):
     [user_id] = await add_users(pool, 1)
     async with pool.begin() as session:
@@ -66,10 +81,22 @@ async def test_user_is_claimed_again_only_after_a_new_message(pool, _):
     [user_id] = await add_users(pool, 1, last_updated_at_ts=NOW - 10)
     assert await claim_users(pool, NOW) == [user_id]
     assert await claim_users(pool, NOW + 5) == []
+    sent_at = int(time.time())
     async with pool.begin() as session:
-        (await session.get_one(User, user_id)).last_updated_at_ts = NOW + 10
-    assert await claim_users(pool, NOW + 11) == []  # the user may still be typing
-    assert await claim_users(pool, NOW + 12) == [user_id]
+        await receive(session, user_id)
+    assert await claim_users(pool, sent_at) == []  # the user may still be typing
+    assert await claim_users(pool, sent_at + 5) == [user_id]
+
+
+@with_database
+async def test_message_saved_just_after_a_claim_is_answered(pool, _):
+    [user_id] = await add_users(pool, 1, last_updated_at_ts=NOW)
+    now = int(time.time())
+    # The message was received before the claim but is committed after it.
+    assert await claim_users(pool, now + 10) == [user_id]
+    async with pool.begin() as session:
+        await receive(session, user_id)
+    assert await claim_users(pool, now + 20) == [user_id]
 
 
 @with_database

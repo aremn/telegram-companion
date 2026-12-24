@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from bot.bot.core.actions import process_response
 from bot.bot.core.messaging import (
     _resolve_chat_id_from_prefs,
-    get_last_assistant_message,
     get_last_user_message,
 )
 from bot.bot.core.relationship import (
@@ -73,23 +72,15 @@ async def reply(
             return
 
         chat_id = _resolve_chat_id_from_prefs(preferences, user.telegram_id)
-        last_user_message = await get_last_user_message(user.id, session)
-        last_assistant_message = await get_last_assistant_message(user.id, session)
-        if last_user_message and last_assistant_message:
-            if last_assistant_message.created_at_ts >= last_user_message.created_at_ts:
-                logger.info(
-                    "Skipping reply for user %s: already responded after last user message.",
-                    user.telegram_id,
-                )
-                return
-
         async with ChatActionSender.typing(bot=bot, chat_id=chat_id):
             await session.refresh(user, attribute_names=["messages"])
+            if not user.messages:
+                return
             content = await generate_assistant_reply_content(user, storage, session)
 
             last_message = await get_last_user_message(user.id, session)
             assert last_message
-            if user.messages and last_message.created_at_ts > user.messages[-1].created_at_ts:
+            if last_message.id > max(message.id for message in user.messages):
                 logger.info(
                     "New message arrived; skipping current response for user %s.", user.telegram_id
                 )

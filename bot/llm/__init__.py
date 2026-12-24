@@ -9,7 +9,6 @@ from .relationship import (
 )
 from .response import generate_response
 from .response_model import Response
-from .tools import PhotoPrompt, generate_photo_prompt
 from .video import generate_video_note
 from .voice import generate_voice, transcribe_audio
 
@@ -27,6 +26,4 @@ __all__ = [
     "generate_voice",
     "transcribe_audio",
     "Response",
-    "PhotoPrompt",
-    "generate_photo_prompt",
 ]
