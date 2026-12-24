@@ -191,6 +191,18 @@ class ActionSetPreference(BaseModel):
     value: str = Field(description="Preference value as string, e.g. 'true'")
 
 
+class ActionRememberEvent(BaseModel):
+    type: Literal["remember_event"]
+    title: str = Field(description="What happened in the user's life, in a few words.")
+    note: str | None = Field(default=None, description="Details: place, people, feelings.")
+
+
+class ActionRememberFact(BaseModel):
+    type: Literal["remember_fact"]
+    key: str = Field(description="Short English name of the fact, e.g. 'pet_name'.")
+    value: str = Field(description="The fact. It replaces an earlier value with the same key.")
+
+
 class ActionForwardOldMessage(BaseModel):
     type: Literal["forward_old_message"]
     context: str = Field(
@@ -216,6 +228,8 @@ Action = (
     | ActionCooldown
     | ActionSetPreference
     | ActionForwardOldMessage
+    | ActionRememberEvent
+    | ActionRememberFact
 )
 
 
@@ -233,101 +247,4 @@ RESPONSE_DESCRIPTION = (
 
 
 class Response(BaseModel):
-    type: Literal["return_response"]
     actions: list[Action] = Field(description=RESPONSE_DESCRIPTION)
-
-
-class ToolGoogleSearch(BaseModel):
-    type: Literal["google_search"]
-    query: str = Field(description="Query to search for. At most 100 characters.")
-
-
-class ToolPersonaRules(BaseModel):
-    type: Literal["persona_rules"]
-
-
-class ToolStyleRules(BaseModel):
-    type: Literal["style_rules"]
-
-
-class ToolSafetyRules(BaseModel):
-    type: Literal["safety_rules"]
-
-
-class ToolUserContext(BaseModel):
-    type: Literal["user_context"]
-
-
-class ToolMessageSearch(BaseModel):
-    type: Literal["message_search"]
-    query: str = Field(description="Search query (case-insensitive).")
-    limit: int = Field(default=5, description="Max number of messages to return.")
-    role: Literal["user", "assistant", "any"] = Field(
-        default="any", description="Filter by message role."
-    )
-
-
-class ToolMemorySnapshot(BaseModel):
-    type: Literal["memory_snapshot"]
-    max_episodes: int = Field(default=3, description="How many recent episodes to return.")
-    max_memories: int = Field(default=5, description="How many recent memories to return.")
-
-
-class ToolMemoryWrite(BaseModel):
-    type: Literal["memory_write"]
-    title: str = Field(description="Short memory title.")
-    note: str | None = Field(default=None, description="Short detail about the memory.")
-    place: str | None = Field(default=None, description="Place, if known.")
-    people: list[str] = Field(default_factory=list, description="People involved.")
-    mood: str | None = Field(default=None, description="Mood label, if relevant.")
-    goal: str | None = Field(default=None, description="Goal/intent, if relevant.")
-
-
-class ToolProfileUpdateItem(BaseModel):
-    key: str
-    value: str
-
-
-class ToolProfileWrite(BaseModel):
-    type: Literal["profile_write"]
-    updates: list[ToolProfileUpdateItem] = Field(
-        description="List of {key,value} pairs to merge into the user profile."
-    )
-    mode: Literal["merge", "replace"] = Field(
-        default="merge",
-        description="Merge updates or replace entire profile.",
-    )
-
-
-class ToolToolsList(BaseModel):
-    type: Literal["tools_list"]
-
-
-Tool = (
-    ToolGoogleSearch
-    | ToolPersonaRules
-    | ToolStyleRules
-    | ToolSafetyRules
-    | ToolUserContext
-    | ToolMessageSearch
-    | ToolMemorySnapshot
-    | ToolMemoryWrite
-    | ToolProfileWrite
-    | ToolToolsList
-)
-
-
-class ToolResponse(BaseModel):
-    type: Literal["call_tool"]
-    tools: list[Tool] = Field(
-        description=(
-            "List of tools to call in parallel. "
-            "You will get the results of the tool calls in the next response step."
-        )
-    )
-
-
-class ResponseStep(BaseModel):
-    response: Response | ToolResponse = Field(
-        description="Response with actions to perform in order to produce visible results for user. Or tools calls if you need to call tools before providing response. If you return tools calls, you will be given the results of tools calls and next response step will be executed with better context. You can call multiple tools at once. But be careful, tools calls increase the response time, so, not overuse them."
-    )

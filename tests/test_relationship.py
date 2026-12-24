@@ -22,7 +22,7 @@ from shared.models import (
     UserQuest,
 )
 
-REPLY = Response(type="return_response", actions=[{"type": "answer_text", "text": "Привет"}])
+REPLY = Response(actions=[{"type": "answer_text", "text": "Привет"}])
 
 
 class FakeBot:

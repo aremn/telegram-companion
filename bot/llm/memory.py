@@ -1,90 +1,53 @@
+"""Files with what the bot remembers about each user."""
+
 import json
-import logging
+from pathlib import Path
+from typing import Any
 
 from shared.instance_paths import episodes_dir, memories_dir, profiles_dir
 
-logger = logging.getLogger(__name__)
-
-
 EPISODES_DIR = episodes_dir()
-
-
 MEMORIES_DIR = memories_dir()
-
-
 PROFILES_DIR = profiles_dir()
+MAX_EPISODES = 30
+MAX_MEMORIES = 20
 
 
-MAX_TOOL_MEMORIES = 20
+def load_episodes(user_id: int) -> list[dict[str, Any]]:
+    """What the persona itself was doing."""
+    return _read(EPISODES_DIR / f"{user_id}.json", [])
 
 
-def load_recent_episodes(user_id: int, limit: int = 3) -> list[dict[str, str]]:
-    path = EPISODES_DIR / f"{user_id}.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, list):
-            return []
-        return data[-limit:]
-    except OSError:
-        return []
-    except json.JSONDecodeError:
-        return []
+def add_episode(user_id: int, episode: dict[str, Any]) -> None:
+    _write(EPISODES_DIR / f"{user_id}.json", [*load_episodes(user_id), episode][-MAX_EPISODES:])
 
 
-def load_recent_memories(user_id: int, limit: int = 5) -> list[dict[str, str]]:
-    path = MEMORIES_DIR / f"{user_id}.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, list):
-            return []
-        return data[-limit:]
-    except OSError:
-        return []
-    except json.JSONDecodeError:
-        return []
+def load_memories(user_id: int) -> list[dict[str, Any]]:
+    """What the user told."""
+    return _read(MEMORIES_DIR / f"{user_id}.json", [])
+
+
+def add_memory(user_id: int, memory: dict[str, Any]) -> None:
+    _write(MEMORIES_DIR / f"{user_id}.json", [*load_memories(user_id), memory][-MAX_MEMORIES:])
 
 
 def load_user_profile(user_id: int) -> dict[str, str]:
-    path = PROFILES_DIR / f"{user_id}.json"
+    return _read(PROFILES_DIR / f"{user_id}.json", {})
+
+
+def update_user_profile(user_id: int, key: str, value: str) -> None:
+    _write(PROFILES_DIR / f"{user_id}.json", load_user_profile(user_id) | {key: value})
+
+
+def _read(path: Path, empty: Any) -> Any:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            return {}
-        return {str(k): str(v) for k, v in data.items()}
-    except OSError:
-        return {}
-    except json.JSONDecodeError:
-        return {}
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return empty
 
 
-def write_user_profile(
-    user_id: int, updates: dict[str, str], mode: str = "merge"
-) -> dict[str, str]:
-    profile = {} if mode == "replace" else load_user_profile(user_id)
-    for key, value in updates.items():
-        profile[str(key)] = str(value)
-    path = PROFILES_DIR / f"{user_id}.json"
-    try:
-        path.write_text(json.dumps(profile, ensure_ascii=False, indent=2), encoding="utf-8")
-    except OSError as exc:
-        logger.debug("Failed to write profile for user %s: %s", user_id, exc)
-    return profile
-
-
-def append_user_memory(user_id: int, entry: dict) -> None:
-    path = MEMORIES_DIR / f"{user_id}.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, list):
-            data = []
-    except OSError:
-        data = []
-    except json.JSONDecodeError:
-        data = []
-
-    data.append(entry)
-    data = data[-MAX_TOOL_MEMORIES:]
-    try:
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    except OSError as exc:
-        logger.debug("Failed to append memory for user %s: %s", user_id, exc)
+def _write(path: Path, content: Any) -> None:
+    # The file is replaced as a whole, so a crash cannot leave half of it.
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(content, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)

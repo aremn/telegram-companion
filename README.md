@@ -10,18 +10,19 @@ flowchart LR
     H --> P[(PostgreSQL)]
     P --> W[Reply worker]
     W --> M[Gemini]
-    M -->|call_tool| T[Memory, profile, message and web search]
+    M -->|lookups| T[Older messages and web search]
     T --> M
-    M -->|return_response| A[Validated actions]
+    M -->|actions| A[Validated actions]
     A --> U
     B[Task and persona workers] --> P
 ```
 
-- **Actions are typed.** The model cannot return free text. Each step is either tool calls or a list built from 16 Pydantic action types: text, voice, reaction, edit, wait, schedule a task and others. Unknown or incomplete actions are rejected.
+- **Actions are typed.** The model cannot return free text. Each step is either a request to look something up or a list built from 18 Pydantic action types: text, voice, reaction, edit, wait, schedule a task, remember a fact and others. Unknown or incomplete actions are rejected.
 - **Replies are separate from messages.** Handlers save messages and workers answer them, so several quick messages can get one reply.
 - **Workers claim work atomically.** Two processes that overlap during a restart do not answer the same message or send the same scheduled one twice. Tests run them in parallel on PostgreSQL.
 - **The model cannot change routing.** It may save user preferences, but not the ones that choose the target chat or the files the bot reads.
-- **Memory has layers.** Recent dialogue, saved facts, episodes and a user profile are fetched by tools when the model needs them.
+- **Memory has layers.** The last 60 messages, saved facts and events are always in the context. Older messages are searched only when the user refers to them. Saving something is an action next to the reply, so it adds no extra request.
+- **Lookups are part of the answer schema, not declared functions.** With declared functions `gemini-3-flash-preview` searched the web even in reply to "bye". As a variant of the structured answer, in 18 live replies it searched only when asked about the weather, and the others took 0.7 to 1.5 seconds.
 - **The relationship changes.** After each exchange a small model scores closeness, trust and affection. One message moves a stranger by at most one point up. The scores decide the stage, and each stage unlocks new quests.
 - **Bot-to-bot mode** runs two instances against each other to expose loops and repetition without real users. Only the accounts in `ADMIN_TELEGRAM_IDS` can start it.
 

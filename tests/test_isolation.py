@@ -2,7 +2,6 @@
 
 import json
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -10,9 +9,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from bot.bot import persona_worker
 from bot.bot.core.actions import process_action
-from bot.llm import tool_execution
+from bot.llm import memory
 from bot.llm.activity import load_latest_activity
-from bot.llm.response_model import ActionSetPreference, ToolGoogleSearch, ToolUserContext
+from bot.llm.persona_activity import ActivityState
+from bot.llm.response_model import (
+    ActionRememberEvent,
+    ActionRememberFact,
+    ActionSetPreference,
+)
+from bot.llm.system_prompt import build_system_prompt
 from shared.models import Base, PersonaState, User
 from shared.user_state import get_user_preferences
 
@@ -58,9 +63,9 @@ def test_activity_belongs_to_one_user(tmp_path):
     assert load_latest_activity(2, tmp_path).activity == "reading"
 
 
-async def test_persona_state_is_created_after_a_reset(session, user, monkeypatch):
+async def test_persona_state_is_created_after_a_reset(session, user, tmp_path, monkeypatch):
     async def generate(**_):
-        return SimpleNamespace(
+        return ActivityState(
             activity="reading",
             busy_level=2,
             status_note="",
@@ -70,24 +75,25 @@ async def test_persona_state_is_created_after_a_reset(session, user, monkeypatch
             people=[],
         )
 
-    async def skip(*_):
-        pass
-
     monkeypatch.setattr(persona_worker, "generate_activity_state", generate)
-    monkeypatch.setattr(persona_worker, "_append_episode", skip)
+    monkeypatch.setattr(memory, "EPISODES_DIR", tmp_path)
     await persona_worker.update_persona_state_for_user(user, session)
     assert (await session.scalar(select(PersonaState))).mood_reason == "reading"
+    assert memory.load_episodes(user.id)[0]["activity"] == "reading"
 
 
-async def test_tools_share_a_session_and_search_uses_the_query(session, user, monkeypatch):
-    async def search(query):
-        return f"found {query}"
-
-    monkeypatch.setattr(tool_execution, "search_web", search)
-    tools = [
-        ToolUserContext(type="user_context"),
-        ToolGoogleSearch(type="google_search", query="news"),
-    ]
-    context, found = await tool_execution.execute_tools(tools, user=user, session=session)
-    assert json.loads(context["output"])["timezone"] == "Europe/Moscow"
-    assert found["output"] == "found news"
+async def test_what_the_user_told_is_in_the_next_prompt(session, user, tmp_path, monkeypatch):
+    for name in ("MEMORIES_DIR", "PROFILES_DIR"):
+        folder = tmp_path / name
+        folder.mkdir()
+        monkeypatch.setattr(memory, name, folder)
+    for action in (
+        ActionRememberFact(type="remember_fact", key="pet_name", value="Мурка"),
+        ActionRememberFact(type="remember_fact", key="pet_name", value="Барсик"),
+        ActionRememberEvent(type="remember_event", title="Сдал экзамен"),
+    ):
+        await process_action(action, None, session, user, None)
+    prompt = await build_system_prompt(user, session, None)
+    assert "Барсик" in prompt
+    assert "Сдал экзамен" in prompt
+    assert "Мурка" not in prompt

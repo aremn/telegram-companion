@@ -135,7 +135,7 @@ async def test_failed_task_does_not_stop_the_others(pool, monkeypatch):
 
     monkeypatch.setattr(task_worker, "generate_response", generate)
     monkeypatch.setattr(task_worker, "process_response", send)
-    monkeypatch.setattr(task_worker, "build_messages", no_history)
+    monkeypatch.setattr(task_worker, "build_history", no_history)
     workers = [process_pending_tasks(SimpleNamespace(), pool, SimpleNamespace()) for _ in range(3)]
     await asyncio.gather(*workers)
 

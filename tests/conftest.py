@@ -67,7 +67,7 @@ async def chat(monkeypatch):
         bot = FakeBot()
 
         async def run(*items):
-            response = Response(type="return_response", actions=list(items))
+            response = Response(actions=list(items))
             await process_response(response, bot, session, user, FakeStorage())
             return bot.sent
 

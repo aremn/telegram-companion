@@ -12,9 +12,8 @@ from bot.bot.core.messaging import (
     get_last_message,
 )
 from bot.bot.core.relationship import update_relationship
-from bot.llm import ContentFilterError, generate_response
-from bot.llm.agent_log import log_agent_event
-from bot.llm.preprocessors_genai import build_messages
+from bot.llm import generate_response
+from bot.llm.preprocessors_genai import build_history
 from shared.models import MessageRole
 from shared.models import User as DbUser
 from shared.self_chat import SELF_CHAT_STARTED_KEY
@@ -22,31 +21,6 @@ from shared.storage import Storage
 from shared.user_state import get_user_preferences, is_user_muted
 
 logger = logging.getLogger(__name__)
-
-
-async def generate_assistant_reply_content(user, storage: Storage, session: AsyncSession):
-    llm_messages = await build_messages(user.messages, storage)
-    try:
-        next_message = await generate_response(llm_messages, user, session)
-    except ContentFilterError as exc:
-        logger.warning("LLM blocked content for user %s: %s", user.id, exc)
-        raise
-
-    try:
-        await log_agent_event(
-            user.id,
-            {
-                "stage": "final_sent",
-                "actions": [
-                    getattr(action, "model_dump", lambda action=action: {"type": action.type})()
-                    for action in next_message.actions
-                ],
-            },
-        )
-    except Exception:
-        pass
-
-    return next_message
 
 
 async def reply(
@@ -74,7 +48,7 @@ async def reply(
             await session.refresh(user, attribute_names=["messages"])
             if not user.messages:
                 return
-            content = await generate_assistant_reply_content(user, storage, session)
+            content = await generate_response(await build_history(user, storage), user, session)
 
             last_message = await get_last_message(user.id, MessageRole.user, session)
             assert last_message

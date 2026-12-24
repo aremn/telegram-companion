@@ -7,11 +7,12 @@ from datetime import UTC, datetime, timedelta
 from google.genai.types import Content, File, FileData, Part
 
 from bot.llm.clients import genai_client
-from shared.models import MediaType, MessageRole
+from shared.models import MediaType, MessageRole, User
 from shared.models import Message as DbMessage
 from shared.storage import Storage
 
 logger = logging.getLogger(__name__)
+HISTORY_LIMIT = 60  # messages; the model can search the older ones
 
 file_upload_locks: dict[str, asyncio.Lock] = {}
 uploaded_files_cache: dict[str, File] = {}
@@ -150,6 +151,10 @@ async def build_message(message: DbMessage, storage: Storage) -> Content:
         role="user" if message.role == MessageRole.user else "model",
         parts=parts,
     )
+
+
+async def build_history(user: User, storage: Storage) -> list[Content]:
+    return await build_messages(user.messages[-HISTORY_LIMIT:], storage)
 
 
 async def build_messages(

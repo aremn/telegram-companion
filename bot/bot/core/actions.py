@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot.bot.core.media_actions import send_picture, send_selfie, send_video_note, send_voice
 from bot.bot.core.messaging import get_chat_id
 from bot.bot.core.turn import Turn
+from bot.llm.memory import add_memory, update_user_profile
 from bot.llm.response_model import (
     Action,
     ActionAnswerText,
@@ -25,6 +26,8 @@ from bot.llm.response_model import (
     ActionForwardOldMessage,
     ActionReaction,
     ActionReadWithoutReply,
+    ActionRememberEvent,
+    ActionRememberFact,
     ActionScheduleTask,
     ActionSendMyPhoto,
     ActionSendMyVideoNote,
@@ -138,6 +141,15 @@ async def set_preference(turn: Turn, action: ActionSetPreference) -> None:
     await set_user_preference(turn.session, turn.user.id, action.key, action.value)
 
 
+async def remember_event(turn: Turn, action: ActionRememberEvent) -> None:
+    event = {"title": action.title, "note": action.note}
+    add_memory(turn.user.id, {"ts": datetime.now(UTC).isoformat(), **event})
+
+
+async def remember_fact(turn: Turn, action: ActionRememberFact) -> None:
+    update_user_profile(turn.user.id, action.key, action.value)
+
+
 HANDLERS: dict[type, Callable[[Turn, Any], Awaitable[None]]] = {
     ActionAnswerText: answer_text,
     ActionAnswerVoice: send_voice,
@@ -155,6 +167,8 @@ HANDLERS: dict[type, Callable[[Turn, Any], Awaitable[None]]] = {
     ActionCooldown: cool_down,
     ActionSetPreference: set_preference,
     ActionForwardOldMessage: return_to_old_topic,
+    ActionRememberEvent: remember_event,
+    ActionRememberFact: remember_fact,
 }
 
 

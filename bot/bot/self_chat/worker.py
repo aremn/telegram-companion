@@ -18,7 +18,7 @@ from bot.bot.self_chat.bridge import (
     write_message_to_other_bot_db,
 )
 from bot.llm import generate_response
-from bot.llm.preprocessors_genai import build_messages
+from bot.llm.preprocessors_genai import build_history
 from bot.llm.response_model import ActionAnswerText
 from shared.config import config
 from shared.models import MessageRole, User, UserPreference
@@ -227,7 +227,7 @@ async def _process_user(user: User, bot: Bot, session: AsyncSession, storage: St
 
     await session.refresh(user, attribute_names=["messages"])
     next_message_index = len(user.messages) + 1
-    messages = await build_messages(user.messages, storage)
+    messages = await build_history(user, storage)
 
     nudge_text, nudge_key = _self_chat_system_nudge(
         preferences=preferences,

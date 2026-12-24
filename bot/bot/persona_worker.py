@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 import random
 from datetime import UTC, datetime, timedelta
@@ -7,8 +6,8 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from bot.llm.memory import add_episode
 from bot.llm.persona_activity import ActivityState, generate_activity_state
-from shared.instance_paths import episodes_dir, memories_dir
 from shared.models import Mood, PersonaState, Task, TaskStatus, User
 from shared.persona import load_persona_profile
 from shared.user_state import get_user_preferences
@@ -19,10 +18,6 @@ ACTIVITY_MIN_INTERVAL_SECONDS = 2 * 60 * 60
 ACTIVITY_MAX_INTERVAL_SECONDS = 4 * 60 * 60
 ACTIVITY_PING_PROBABILITY = 0.2
 ACTIVITY_PING_DELAY_RANGE_SECONDS = (180, 900)
-EPISODES_DIR = episodes_dir()
-MAX_EPISODES = 30
-MEMORIES_DIR = memories_dir()
-MAX_MEMORIES = 20
 
 
 def _build_previous_state(persona_state: PersonaState) -> ActivityState:
@@ -48,73 +43,6 @@ def _should_refresh(persona_state: PersonaState, now_ts: int) -> tuple[bool, int
     last_ts = persona_state.last_updated_ts or 0
     due_ts = _compute_next_due_ts(persona_state.user_id, last_ts)
     return now_ts >= due_ts, due_ts
-
-
-async def _append_episode(user_id: int, state: ActivityState, now_ts: int) -> None:
-    path = EPISODES_DIR / f"{user_id}.json"
-
-    def _write():
-        try:
-            existing = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(existing, list):
-                existing = []
-        except OSError:
-            existing = []
-        except json.JSONDecodeError:
-            existing = []
-
-        entry = {
-            "ts": datetime.fromtimestamp(now_ts, tz=UTC).isoformat(),
-            "activity": state.activity,
-            "busy_level": state.busy_level,
-            "status_note": state.status_note,
-            "mini_goal": state.mini_goal,
-            "emotion_nuance": state.emotion_nuance,
-            "place": state.place,
-            "people": state.people,
-        }
-        existing.append(entry)
-        existing = existing[-MAX_EPISODES:]
-
-        try:
-            path.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
-        except OSError as exc:
-            logger.debug("Failed to write episodes for user %s: %s", user_id, exc)
-
-    await asyncio.to_thread(_write)
-
-
-async def _append_memory(user_id: int, state: ActivityState, now_ts: int) -> None:
-    path = MEMORIES_DIR / f"{user_id}.json"
-
-    def _write():
-        try:
-            existing = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(existing, list):
-                existing = []
-        except OSError:
-            existing = []
-        except json.JSONDecodeError:
-            existing = []
-
-        entry = {
-            "ts": datetime.fromtimestamp(now_ts, tz=UTC).isoformat(),
-            "title": state.activity,
-            "place": state.place,
-            "people": state.people,
-            "mood": state.emotion_nuance,
-            "goal": state.mini_goal,
-            "note": state.status_note,
-        }
-        existing.append(entry)
-        existing = existing[-MAX_MEMORIES:]
-
-        try:
-            path.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
-        except OSError as exc:
-            logger.debug("Failed to write memories for user %s: %s", user_id, exc)
-
-    await asyncio.to_thread(_write)
 
 
 async def _maybe_schedule_activity_ping(
@@ -235,12 +163,8 @@ async def update_persona_state_for_user(
             session.add(persona_state)
 
         await session.flush()
-        await _append_episode(user.id, new_state, now_ts)
-
-        mem_rng = random.Random(f"mem:{user.id}:{now_ts}")
-        mem_prob = 0.35 if new_state.busy_level <= 6 else 0.15
-        if mem_rng.random() < mem_prob:
-            await _append_memory(user.id, new_state, now_ts)
+        moment = datetime.fromtimestamp(now_ts, tz=UTC).isoformat()
+        add_episode(user.id, {"ts": moment, **new_state.model_dump()})
 
         await _maybe_schedule_activity_ping(user, session, new_state, now_ts)
         await session.commit()

@@ -1,11 +1,14 @@
 from dotenv import load_dotenv
 from pydantic import Field
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 load_dotenv()
 
 
 class Config(BaseSettings):
+    # Otherwise an error about one setting prints the values of all, keys and tokens included.
+    model_config = SettingsConfigDict(hide_input_in_errors=True)
+
     bot_token: str = Field(..., validation_alias="TELEGRAM_BOT_TOKEN")
     bot_token_male: str | None = Field(None, validation_alias="TELEGRAM_BOT_TOKEN_MALE")
     database_url: str = Field(..., validation_alias="DB_URL")
