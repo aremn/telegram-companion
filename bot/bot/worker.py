@@ -34,15 +34,22 @@ async def claim_users(session_pool: async_sessionmaker[AsyncSession], now_ts: in
 async def process_generation_tasks(
     bot: Bot, session_pool: async_sessionmaker[AsyncSession], storage: Storage
 ) -> None:
+    """Runs until it is cancelled, then finishes the replies in progress."""
     # The event loop keeps only weak references to tasks.
     replies: set[asyncio.Task[None]] = set()
-    while True:
-        try:
-            for user_id in await claim_users(session_pool, int(datetime.now(UTC).timestamp())):
-                logger.info("Processing user %s", user_id)
-                task = asyncio.create_task(reply(bot, session_pool, storage, user_id))
-                replies.add(task)
-                task.add_done_callback(replies.discard)
-        except Exception:
-            logger.exception("Error in task processing loop")
-        await asyncio.sleep(0.2)
+    try:
+        while True:
+            try:
+                for user_id in await claim_users(session_pool, int(datetime.now(UTC).timestamp())):
+                    logger.info("Processing user %s", user_id)
+                    task = asyncio.create_task(reply(bot, session_pool, storage, user_id))
+                    replies.add(task)
+                    task.add_done_callback(replies.discard)
+            except Exception:
+                logger.exception("Error in task processing loop")
+            await asyncio.sleep(0.2)
+    finally:
+        # Nobody claims these users again until they write something new.
+        if replies:
+            logger.info("Finishing %d replies before the bot stops", len(replies))
+            await asyncio.wait(replies)

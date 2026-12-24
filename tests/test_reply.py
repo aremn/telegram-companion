@@ -1,5 +1,6 @@
 """The user hears about it when there is no reply. Only Gemini and Telegram are replaced here."""
 
+import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -7,6 +8,7 @@ import pytest
 from google.genai import types
 from google.genai.errors import ServerError
 
+from bot.bot import worker
 from bot.bot.core.reply import reply
 from bot.bot.lexicon import Lexicon
 from bot.llm import response
@@ -52,3 +54,27 @@ async def test_a_failed_reply_is_reported_to_the_user(chat, monkeypatch, outcome
     await reply(chat.bot, pool, None, chat.user.id)
 
     assert [text for method, text in chat.bot.sent if method == "send_message"] == [expected]
+
+
+async def test_a_stopping_bot_finishes_the_reply_it_started(monkeypatch):
+    waiting, sent = [[7]], []
+    started, model_answered = asyncio.Event(), asyncio.Event()
+
+    async def claim_users(*_):
+        return waiting.pop() if waiting else []
+
+    async def slow_reply(bot, pool, storage, user_id):
+        started.set()
+        await model_answered.wait()
+        sent.append(user_id)
+
+    monkeypatch.setattr(worker, "claim_users", claim_users)
+    monkeypatch.setattr(worker, "reply", slow_reply)
+    running = asyncio.create_task(worker.process_generation_tasks(None, None, None))
+    await started.wait()
+    running.cancel()
+    await asyncio.sleep(0)
+    model_answered.set()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert sent == [7]

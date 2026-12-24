@@ -81,6 +81,7 @@ uv run pytest
 ## Limits
 
 - A scheduled message is sent at most once. If the process dies while sending it, it is not repeated.
+- When the bot stops, it finishes the replies in progress. After a crash an unfinished reply is not repeated: the user gets an answer to the next message. Messages sent while the bot was off are skipped.
 - If scoring an exchange fails, the reply is still sent, the error is logged and the scores stay as they were.
 - Personas and prompts are in Russian.
 - The bundled personas are demo characters. They say they are an AI when asked.

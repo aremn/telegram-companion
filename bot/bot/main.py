@@ -105,11 +105,12 @@ async def main() -> None:
         workers.append(start_self_chat_worker(bot, session_pool, storage))
 
     try:
-        await dispatcher.start_polling(bot)
+        await dispatcher.start_polling(bot, close_bot_session=False)
     finally:
         for worker in workers:
             worker.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
+        await bot.session.close()  # the replies in progress needed it until now
 
 
 def run() -> None:

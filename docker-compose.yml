@@ -40,6 +40,7 @@ services:
     build:
       context: .
       dockerfile: bot.Dockerfile
+    stop_grace_period: 5m # it finishes the replies in progress, a video takes minutes
     env_file:
       - .env
     environment:
