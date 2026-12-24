@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.bot.core.messaging import save_message
 from bot.bot.core.relationship import get_persona_state, unlock_quests
-from bot.bot.core.reset import wipe_user_conversation_state
+from bot.bot.core.reset import delete_unused_files, wipe_user_conversation_state
 from bot.bot.lexicon import Lexicon
 from bot.llm.reference_photos import get_reference_photo_paths
 from shared.models import Message as DbMessage
@@ -92,14 +92,19 @@ async def start_command(message: Message, session: AsyncSession, command: Comman
 
 
 @router.message(Command("clear_memory"))
-async def clear_memory_command(message: Message, session: AsyncSession):
+async def clear_memory_command(message: Message, session: AsyncSession, storage: Storage):
     if not message.from_user:
         return
 
     user = await session.scalar(select(DbUser).where(DbUser.telegram_id == message.from_user.id))
     if user:
+        files = await session.scalars(
+            select(DbMessage.media_file_key).where(DbMessage.user_id == user.id)
+        )
+        files = files.all()
         await wipe_user_conversation_state(session, user)
         await session.commit()
+        await delete_unused_files(session, storage, files)
     await message.answer(Lexicon.MEMORY_CLEARED_MESSAGE)
 
 
@@ -186,12 +191,15 @@ async def handle_edited_message(message: Message, session: AsyncSession, storage
         logger.warning("Edited message %s not found in DB", message.message_id)
         return
 
-    removed = await session.scalars(
+    result = await session.execute(
         delete(DbMessage)
         .where(DbMessage.user_id == user.id, DbMessage.id >= edited_id)
-        .returning(DbMessage.message_telegram_id)
+        .returning(DbMessage.message_telegram_id, DbMessage.media_file_key)
     )
-    later = [message_id for message_id in removed if message_id not in (None, message.message_id)]
+    removed = result.all()
+    later = [
+        message_id for message_id, _ in removed if message_id not in (None, message.message_id)
+    ]
     for start in range(0, len(later), DELETE_LIMIT):
         try:
             await message.bot.delete_messages(message.chat.id, later[start : start + DELETE_LIMIT])
@@ -199,3 +207,5 @@ async def handle_edited_message(message: Message, session: AsyncSession, storage
             logger.warning("Telegram did not delete the later messages", exc_info=True)
 
     await save_message(user, message, session, storage, message.bot)
+    await session.commit()
+    await delete_unused_files(session, storage, [key for _, key in removed])

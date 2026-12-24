@@ -1,52 +1,47 @@
-import os
-import secrets
-import unittest
+"""What is left of a conversation after the user asks to forget it."""
 
+from types import SimpleNamespace
+
+import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from shared.models import Base, Message, MessageRole, User
-
-
-class ConversationResetTests(unittest.IsolatedAsyncioTestCase):
-    async def test_reset_preserves_other_users(self):
-        os.environ["TELEGRAM_BOT_TOKEN"] = f"{123456789}:{secrets.token_urlsafe(27)}"
-        os.environ["GEMINI_API_KEY"] = secrets.token_urlsafe(32)
-        os.environ["DB_URL"] = "sqlite+aiosqlite:///:memory:"
-        from bot.bot.core.reset import wipe_user_conversation_state
-
-        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-        try:
-            async with engine.begin() as connection:
-                await connection.run_sync(Base.metadata.create_all)
-            factory = async_sessionmaker(engine, expire_on_commit=False)
-            async with factory() as session:
-                first = User(
-                    telegram_id=1, telegram_username="first", first_name="First", last_name=None
-                )
-                second = User(
-                    telegram_id=2, telegram_username="second", first_name="Second", last_name=None
-                )
-                session.add_all([first, second])
-                await session.flush()
-                session.add_all(
-                    [
-                        Message(role=MessageRole.user, text="first message", user_id=first.id),
-                        Message(role=MessageRole.user, text="second message", user_id=second.id),
-                    ]
-                )
-                await session.commit()
-                await wipe_user_conversation_state(session, first)
-                await session.commit()
-                remaining = (await session.scalars(select(Message))).all()
-                self.assertEqual(
-                    [(message.user_id, message.text) for message in remaining],
-                    [(second.id, "second message")],
-                )
-                self.assertEqual(len((await session.scalars(select(User))).all()), 2)
-        finally:
-            await engine.dispose()
+from bot.bot.handlers.message import clear_memory_command
+from bot.llm.agent_log import AGENT_LOG_DIR, log_agent_event
+from shared.models import MediaType, Message, MessageRole, User
+from shared.storage.local import LocalStorage
 
 
-if __name__ == "__main__":
-    unittest.main()
+@pytest.fixture
+def storage(tmp_path):
+    return LocalStorage(tmp_path)
+
+
+async def test_everything_of_the_user_is_forgotten_and_nothing_of_the_others(chat, storage):
+    session, user = chat.session, chat.user
+    other = User(telegram_id=2, telegram_username=None, first_name="O", last_name=None)
+    session.add(other)
+    await session.flush()
+
+    async def send_photo(owner, content):
+        stored = await storage.save(content, category="messages", mime_type="image/png")
+        message = Message(role=MessageRole.user, text="t", user_id=owner.id)
+        message.media_type, message.media_file_key = MediaType.photo, stored.key
+        session.add(message)
+        return stored.key
+
+    private = await send_photo(user, b"private")
+    shared = await send_photo(user, b"shared")
+    assert await send_photo(other, b"shared") == shared
+    await session.commit()
+    await log_agent_event(user.id, {"text": "secret"})
+
+    async def answer(text):
+        pass
+
+    command = SimpleNamespace(from_user=SimpleNamespace(id=user.telegram_id), answer=answer)
+    await clear_memory_command(command, session, storage)
+
+    assert (await session.scalars(select(Message.user_id))).all() == [other.id]
+    assert not storage.path(private).exists()
+    assert await storage.read(shared) == b"shared"
+    assert not (AGENT_LOG_DIR / f"user_{user.id}").exists()

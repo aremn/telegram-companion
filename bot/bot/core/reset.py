@@ -1,8 +1,12 @@
-from sqlalchemy import delete
+import shutil
+from collections.abc import Iterable
+
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shared.instance_paths import episodes_dir, memories_dir, profiles_dir
+from shared.instance_paths import episodes_dir, instance_var_root, memories_dir, profiles_dir
 from shared.models import Message, PersonaState, Task, User, UserMute, UserQuest
+from shared.storage import Storage
 
 
 async def wipe_user_conversation_state(
@@ -16,3 +20,17 @@ async def wipe_user_conversation_state(
     await session.flush()
     for directory in (episodes_dir, memories_dir, profiles_dir):
         (directory(bot_id=bot_id) / f"{user.id}.json").unlink(missing_ok=True)
+    logs = instance_var_root(bot_id=bot_id) / "agent_logs" / f"user_{user.id}"
+    shutil.rmtree(logs, ignore_errors=True)
+
+
+async def delete_unused_files(
+    session: AsyncSession, storage: Storage, keys: Iterable[str | None]
+) -> None:
+    """Call after the messages are gone. Equal files are stored once, so others may need them."""
+    keys = {key for key in keys if key}
+    used = await session.scalars(
+        select(Message.media_file_key).where(Message.media_file_key.in_(keys))
+    )
+    for key in keys.difference(used):
+        await storage.delete(key)

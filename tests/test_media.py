@@ -38,6 +38,16 @@ async def test_a_voice_message_is_sent_with_its_own_type(media):
     assert (sound.data, sound.mime_type) == (b"sound", "audio/ogg")
 
 
+async def test_every_photo_of_an_album_keeps_its_id_and_caption(media):
+    album = [voice(), voice()]
+    for number, message in enumerate(album):
+        message.media_group_id, message.message_telegram_id = "album", number
+        message.text = f"caption {number}"
+    contents = await build_messages(album, media)
+    assert ["id=0" in contents[0].parts[1].text, "caption 1" in contents[1].parts[1].text] == [1, 1]
+    assert all(content.parts[0].inline_data for content in contents)
+
+
 async def test_old_and_missing_files_are_only_mentioned(media):
     old, missing = await build_messages([voice(at=NOW - timedelta(hours=2)), voice("no")], media)
     assert "stale file" in old.parts[0].text

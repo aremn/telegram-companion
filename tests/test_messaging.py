@@ -91,7 +91,11 @@ async def test_an_edit_removes_everything_after_it_even_from_the_same_second(cha
     monkeypatch.setattr(chat.bot, "delete_messages", delete_messages, raising=False)
     for message_id, text in ((1, "before"), (2, "typo"), (3, "after")):
         await save_message(chat.user, message(message_id, text), chat.session, None, None)
-    await handle_edited_message(message(2, "fixed").as_(chat.bot), chat.session, None)
+    after = await chat.session.scalar(select(SavedMessage).where(SavedMessage.text == "after"))
+    after.media_file_key = "photo"
+    storage = FakeStorage()
+    await handle_edited_message(message(2, "fixed").as_(chat.bot), chat.session, storage)
+    assert storage.deleted == ["photo"]
     texts = (await chat.session.scalars(select(SavedMessage.text).order_by(SavedMessage.id))).all()
     assert texts == ["before", "fixed"]
     assert deleted == [(-7, [3])]

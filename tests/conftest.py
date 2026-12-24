@@ -47,6 +47,12 @@ def sent_message(message_id, method, kwargs):
 
 
 class FakeStorage:
+    def __init__(self):
+        self.deleted = []
+
+    async def delete(self, key):
+        self.deleted.append(key)
+
     async def save(self, content, category, mime_type):
         return SimpleNamespace(key="k", sha256="s", size=len(content), mime_type=mime_type)
 

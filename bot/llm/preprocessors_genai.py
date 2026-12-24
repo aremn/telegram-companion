@@ -38,23 +38,6 @@ async def build_content_part_from_data(
     return Part.from_bytes(data=content, mime_type=message.mime_type)
 
 
-async def build_message_from_media_group(
-    media_group: list[DbMessage],
-    storage: Storage,
-) -> Content:
-    parts = await asyncio.gather(
-        *[
-            build_content_part_from_data(message, storage)
-            for message in media_group
-            if message.media_file_key
-        ]
-    )
-    filtered_parts = [part for part in parts if part]
-    filtered_parts.append(Part(text=format_message(media_group[0])))
-
-    return Content(role="user", parts=filtered_parts)
-
-
 def format_message(message: DbMessage) -> str:
     datetime_str = (
         f" datetime={message.created_at.strftime('%Y-%m-%d %H:%M:%S')}"
@@ -92,30 +75,5 @@ async def build_history(user: User, storage: Storage) -> list[Content]:
     return await build_messages(user.messages[-HISTORY_LIMIT:], storage)
 
 
-async def build_messages(
-    db_messages: Iterable[DbMessage],
-    storage: Storage,
-) -> list[Content]:
-    messages: list[Content] = []
-
-    media_group_to_process: list[DbMessage] = []
-    tasks = []
-
-    for message in db_messages:
-        if message.media_group_id:
-            media_group_to_process.append(message)
-            continue
-
-        if media_group_to_process:
-            tasks.append(build_message_from_media_group(media_group_to_process, storage))
-            media_group_to_process = []
-
-        tasks.append(build_message(message, storage))
-
-    if media_group_to_process:
-        tasks.append(build_message_from_media_group(media_group_to_process, storage))
-
-    if tasks:
-        messages = await asyncio.gather(*tasks)
-
-    return messages
+async def build_messages(messages: Iterable[DbMessage], storage: Storage) -> list[Content]:
+    return await asyncio.gather(*(build_message(message, storage) for message in messages))
