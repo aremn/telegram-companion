@@ -8,6 +8,7 @@ from pathlib import Path
 
 from bot.llm.clients import genai_client
 from bot.llm.models import VIDEO_MODEL
+from shared.config import config
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,9 @@ VIDEO_NOTE_SIZE = 384
 
 
 VIDEO_NOTE_DURATION_SECONDS = 8
+
+
+PEOPLE = {"female": ("A beautiful young woman", "She", "Her"), "male": ("A young man", "He", "His")}
 
 
 def _guess_image_mime_type(path: Path) -> str:
@@ -101,13 +105,14 @@ async def generate_reference_video(
         speech[:50] if speech else None,
     )
 
+    person, subject, possessive = PEOPLE[config.persona_variant]
     composition_prefix = (
         "Extreme Close-up Selfie POV: A candid video message recorded on a smartphone front camera. "
-        "A beautiful young woman is talking directly to the viewer. "
+        f"{person} is talking directly to the viewer. "
         "Camera Movement: Authentic handheld camera shake, slight jitter consistent with holding a phone with one arm extended. "
         "The camera angle is slightly from above (classic selfie angle). "
-        "Subject: She is looking straight into the camera lens (making eye contact with the viewer). "
-        "Her visible hand is empty, maybe touching her hair or face. "
+        f"Subject: {subject} is looking straight into the camera lens (making eye contact with the viewer). "
+        f"{possessive} visible hand is empty, maybe touching the hair or face. "
         "One shoulder is slightly raised, implying the other arm is holding the camera out of frame. "
         "Lighting & Quality: Amateur domestic lighting, slightly dim bedroom or living room background, "
         "realistic skin texture, digital noise, wide-angle lens distortion typical of front cameras. "
@@ -117,9 +122,9 @@ async def generate_reference_video(
     avoid = (
         "Do not show a phone, a phone screen or a reflection of the camera. "
         "No third person view, professional lighting, tripod or stable camera. "
-        "She does not look away. "
+        f"{subject} does not look away. "
     )
-    speech_instruction = f'She says, "{speech}" ' if speech else ""
+    speech_instruction = f'{subject} says, "{speech}" ' if speech else ""
 
     interaction = await genai_client.aio.interactions.create(
         model=VIDEO_MODEL,

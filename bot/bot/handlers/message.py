@@ -23,7 +23,9 @@ from shared.models import (
     UserQuest,
 )
 from shared.models import User as DbUser
+from shared.persona import PersonaProfile, load_persona_profile
 from shared.storage import Storage
+from shared.user_state import get_user_preferences
 
 logger = logging.getLogger(__name__)
 DELETE_LIMIT = 100  # of Telegram, per request
@@ -31,7 +33,8 @@ DOWNLOAD_LIMIT = 20 * 1024 * 1024  # of Telegram, for bots
 router = Router()
 
 
-async def send_profile_intro(message: Message) -> None:
+async def send_profile_intro(message: Message, persona: PersonaProfile) -> None:
+    bio = f"{persona.name}, {persona.age}. {persona.city}.\n{persona.intro}".strip()
     reference_paths = get_reference_photo_paths()
     if reference_paths:
         media: list[InputMediaPhoto] = []
@@ -42,14 +45,14 @@ async def send_profile_intro(message: Message) -> None:
                 logger.warning("Failed to read profile photo %s: %s", path, exc)
                 continue
             input_file = BufferedInputFile(photo_bytes, filename=path.name)
-            caption = Lexicon.PROFILE_BIO if idx == 0 else None
+            caption = bio if idx == 0 else None
             media.append(InputMediaPhoto(media=input_file, caption=caption))
 
         if media:
             await message.answer_media_group(media=media)
             return
 
-    await message.answer(Lexicon.PROFILE_BIO)
+    await message.answer(bio)
 
 
 async def create_user(message: Message, session: AsyncSession, metrika_id: str | None = None):
@@ -87,9 +90,10 @@ async def start_command(message: Message, session: AsyncSession, command: Comman
 
     user = await session.scalar(select(DbUser).where(DbUser.telegram_id == message.from_user.id))
     if not user:
-        await create_user(message, session, metrika_id=command.args)
+        user = await create_user(message, session, metrika_id=command.args)
 
-    await send_profile_intro(message)
+    preferences = await get_user_preferences(session, user.id)
+    await send_profile_intro(message, load_persona_profile(preferences))
 
 
 @router.message(Command("clear_memory"))

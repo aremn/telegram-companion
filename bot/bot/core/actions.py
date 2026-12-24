@@ -43,6 +43,7 @@ from shared.storage import Storage
 from shared.user_state import is_internal_preference, set_user_mute, set_user_preference
 
 logger = logging.getLogger(__name__)
+LONGEST_COOLDOWN = timedelta(days=3650)  # a block, as a number that fits into the database
 
 
 async def answer_text(turn: Turn, action: ActionAnswerText) -> None:
@@ -129,8 +130,8 @@ async def update_location(turn: Turn, action: ActionUpdateLocation) -> None:
 
 
 async def cool_down(turn: Turn, action: ActionCooldown) -> None:
-    minutes = max(action.duration_minutes, 0)
-    until_ts = int(datetime.now(UTC).timestamp()) + minutes * 60
+    seconds = min(max(action.duration_minutes, 0) * 60, int(LONGEST_COOLDOWN.total_seconds()))
+    until_ts = int(datetime.now(UTC).timestamp()) + seconds
     await set_user_mute(turn.session, turn.user.id, until_ts, action.reason)
 
 
