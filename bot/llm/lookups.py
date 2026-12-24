@@ -7,7 +7,6 @@ with a response schema, Gemini 3 Flash calls them even to say goodbye.
 import logging
 from typing import Annotated, Any, Literal
 
-from google.genai.errors import APIError
 from pydantic import BaseModel, Field
 
 from bot.llm.preprocessors_genai import HISTORY_LIMIT
@@ -72,6 +71,6 @@ async def look_up(lookup: Lookup, user: User) -> dict[str, Any]:
     question = {"type": lookup.type, "query": lookup.query}
     try:
         return {**question, "result": await lookup.run(user)}
-    except (APIError, RuntimeError):
+    except Exception:  # network errors have many types, and the model can reply without it
         logger.exception("%s failed", lookup.type)
         return {**question, "error": "not available now"}

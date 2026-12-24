@@ -28,13 +28,11 @@ async def talk(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "other_bot_db_url", urls[1])
     monkeypatch.setattr(config, "persona_variant", "male")
 
-    async def no_relationship(*args):
-        pass
-
-    monkeypatch.setattr(worker, "update_relationship", no_relationship)
     async with async_sessionmaker(engines[0], expire_on_commit=False)() as mine:
         async with async_sessionmaker(engines[1], expire_on_commit=False)() as other:
-            yield Talk(monkeypatch, mine, other)
+            talk = Talk(monkeypatch, mine, other)
+            monkeypatch.setattr(worker, "update_relationship", talk.judge)
+            yield talk
     for engine in engines:
         await engine.dispose()
     await service._sessions(urls[1]).kw["bind"].dispose()
@@ -44,12 +42,15 @@ async def talk(monkeypatch, tmp_path):
 class Talk:
     def __init__(self, monkeypatch, mine, other):
         self.monkeypatch, self.mine, self.other = monkeypatch, mine, other
-        self.bot, self.prompts = FakeBot(), []
+        self.bot, self.prompts, self.judged = FakeBot(), [], []
 
-    async def turn(self, reply):
+    async def judge(self, bot, chat_id, user, said, response, session):
+        self.judged.append(said.text)
+
+    async def turn(self, reply, *actions):
         async def generate(messages, user, session, additional_system_prompt):
             self.prompts.append(additional_system_prompt)
-            return Response(actions=[{"type": "answer_text", "text": reply}])
+            return Response(actions=[*actions, {"type": "answer_text", "text": reply}])
 
         self.monkeypatch.setattr(worker, "generate_response", generate)
         partner = await service.started_partner(self.mine)
@@ -64,6 +65,13 @@ class Talk:
         await self.other.rollback()
         rows = select(Message.text).join(User).where(User.telegram_id == instance_bot_id())
         return list(await self.other.scalars(rows.order_by(Message.id)))
+
+
+async def test_a_failed_action_does_not_hide_what_the_partner_said(talk):
+    await service.start(talk.mine, CHAT, fresh=True)
+    await talk.partner_says("привет")
+    await talk.turn("hi", {"type": "update_location", "location": "Moscow", "timezone": "Moscow"})
+    assert talk.judged == ["привет"]
 
 
 async def test_the_bots_take_turns_until_a_farewell(talk):

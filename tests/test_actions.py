@@ -49,11 +49,16 @@ async def test_media_is_sent_or_the_user_is_told_why_not(
     chat, monkeypatch, action, generator, result, method
 ):
     monkeypatch.setattr(media_actions, "get_reference_photo_paths", lambda *_: [Path("me.jpg")])
-    monkeypatch.setattr(media_actions, "reference_photo_parts", returns([]))
+    monkeypatch.setattr(media_actions, "reference_photo_parts", lambda _: [])
     monkeypatch.setattr(media_actions, generator, returns(result))
     assert [m for m, _ in await chat.run(action)] == [method]
     monkeypatch.setattr(media_actions, generator, returns(RuntimeError("model is down")))
     assert [m for m, _ in await chat.run(action)] == [method, "send_message"]
+
+
+async def test_the_user_is_told_if_the_reference_photo_cannot_be_read(chat, monkeypatch):
+    monkeypatch.setattr(media_actions, "get_reference_photo_paths", lambda *_: [Path("no.jpg")])
+    assert [method for method, _ in await chat.run(SELFIE)] == ["send_message"]
 
 
 async def test_a_selfie_needs_a_reference_photo(chat, monkeypatch):

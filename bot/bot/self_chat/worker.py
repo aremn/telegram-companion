@@ -112,6 +112,7 @@ async def take_turn(partner: User, bot: Bot, session: AsyncSession, storage: Sto
     if nudge:
         await set_user_preference(session, partner.id, f"{SELF_CHAT_PREFIX}nudge{nudge}", "true")
     if said:
+        await session.refresh(said)  # a failed action has made its fields unreadable
         await update_relationship(bot, chat_id, partner, said, response, session)
     # Sent messages are saved first, so an error below does not send them again.
     await session.commit()

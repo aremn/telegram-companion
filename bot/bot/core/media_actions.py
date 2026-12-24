@@ -78,18 +78,17 @@ async def send_selfie(turn: Turn, action: ActionSendMyPhoto) -> None:
         .where(Message.message_telegram_id.in_(action.relevant_photos_message_ids))
         .order_by(Message.created_at_ts.asc())
     )
-    photo = await _generated(
-        turn,
-        action,
-        generate_photo(
+
+    async def generate() -> bytes:
+        return await generate_photo(
             turn.user.id,
             action.prompt,
             reference_photo_parts(paths),
             await build_messages(messages.all(), turn.storage),
             action.aspect_ratio,
-        ),
-        Lexicon.PHOTO_GENERATION_FAILED_MESSAGE,
-    )
+        )
+
+    photo = await _generated(turn, action, generate(), Lexicon.PHOTO_GENERATION_FAILED_MESSAGE)
     if photo:
         await _send_photo(turn, action, "photo", photo)
 

@@ -21,15 +21,8 @@ def _now_ts() -> int:
 
 async def get_user_mute_until_ts(session: AsyncSession, user_id: int) -> int | None:
     mute = await session.scalar(select(UserMute).where(UserMute.user_id == user_id))
-    if not mute:
-        return None
-
-    now_ts = _now_ts()
-    if mute.muted_until_ts <= now_ts:
-        await session.delete(mute)
-        await session.flush()
-        return None
-    return int(mute.muted_until_ts)
+    # An expired one stays: deleting it here would keep the row locked while the model writes.
+    return mute.muted_until_ts if mute and mute.muted_until_ts > _now_ts() else None
 
 
 async def is_user_muted(session: AsyncSession, user_id: int) -> bool:

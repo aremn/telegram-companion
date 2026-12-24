@@ -89,9 +89,12 @@ async def test_after_several_lookups_the_model_can_only_reply(chat, user, gemini
     assert schemas == [Step] * MAX_LOOKUP_STEPS + [Response]
 
 
-async def test_a_failed_search_is_reported_without_details(chat, user, gemini, monkeypatch):
+@pytest.mark.parametrize(
+    "error", [ServerError(503, {"error": {"message": "secret detail"}}), TimeoutError("secret")]
+)
+async def test_a_failed_search_is_reported_without_details(chat, user, gemini, monkeypatch, error):
     async def unavailable(query):
-        raise ServerError(503, {"error": {"message": "secret detail"}})
+        raise error
 
     monkeypatch.setattr(lookups, "search_web", unavailable)
     requests = gemini(lookup(type="google_search", query="погода"), {"step": ANSWER})

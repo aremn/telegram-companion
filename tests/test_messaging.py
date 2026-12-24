@@ -1,18 +1,22 @@
 """What is sent to Telegram and what is kept of a message."""
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from aiogram import Bot, Dispatcher, Router
 from aiogram.exceptions import TelegramMigrateToChat
 from aiogram.types import Chat, Message, Update
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from bot.bot.core.messaging import formatted, get_chat_id, save_message
 from bot.bot.core.turn import Turn
+from bot.bot.handlers.error import unknown_error_handler
 from bot.bot.handlers.message import handle_edited_message, router
+from bot.bot.lexicon import Lexicon
 from bot.bot.middlewares.db import DbSessionMiddleware
 from shared.models import Message as SavedMessage
+from shared.user_state import is_user_muted, set_user_mute
 from tests.conftest import FakeStorage, sent_message
 
 PERSON = {"id": 5, "is_bot": False, "first_name": "Ann", "last_name": "Lee"}
@@ -162,3 +166,29 @@ async def test_a_failed_handler_saves_nothing_even_if_the_user_is_told():
     update = Update.model_validate({"update_id": 1, "edited_message": message})
     await dispatcher.feed_update(Bot("1:a"), update)
     assert log == ["rollback", "told"]
+
+
+@pytest.mark.parametrize("kind", ["message", "edited_message"])
+async def test_the_user_is_told_about_an_error(kind):
+    told = []
+
+    async def answer(text):
+        told.append(text)
+
+    update = SimpleNamespace(**{"message": None, "edited_message": None})
+    setattr(update, kind, SimpleNamespace(answer=answer))
+    await unknown_error_handler(SimpleNamespace(update=update, exception=RuntimeError()))
+    assert told == [Lexicon.UNKNOWN_ERROR_MESSAGE]
+
+
+async def test_a_mute_ends_without_a_write_before_the_reply(chat):
+    now = int(datetime.now(UTC).timestamp())
+    await set_user_mute(chat.session, chat.user.id, now + 60, None)
+    assert await is_user_muted(chat.session, chat.user.id)
+    await set_user_mute(chat.session, chat.user.id, now - 1, None)
+    await chat.session.commit()
+
+    writes = []
+    event.listen(chat.session.sync_session, "before_flush", lambda *_: writes.append(1))
+    assert not await is_user_muted(chat.session, chat.user.id)
+    assert not writes
