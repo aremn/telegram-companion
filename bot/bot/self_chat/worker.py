@@ -103,8 +103,9 @@ async def take_turn(partner: User, bot: Bot, session: AsyncSession, storage: Sto
     response = await generate_response(
         messages=history, user=partner, session=session, additional_system_prompt=instructions
     )
-    if not await is_started(session, partner.id):
-        logger.info("The conversation was stopped while the reply was written")
+    latest = await get_last_message(partner.id, MessageRole.user, session)
+    if latest is not said or not await is_started(session, partner.id):
+        logger.info("The conversation was stopped or reset while the reply was written")
         return
 
     await process_response(response, bot, session, partner, storage)

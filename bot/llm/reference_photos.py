@@ -11,7 +11,8 @@ PROJECT = Path(__file__).resolve().parents[2]
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
 
-def get_reference_photo_paths(directory: str | None = None) -> list[Path]:
+def get_reference_photo_paths(directory: str | None = None, file: str | None = None) -> list[Path]:
+    """The photos of a folder, or only the given one if the folder has it."""
     directory = directory or config.reference_photos_dir
     if not directory:
         return []
@@ -19,6 +20,8 @@ def get_reference_photo_paths(directory: str | None = None) -> list[Path]:
     if not folder.is_dir():
         return []
     paths = sorted(path for path in folder.iterdir() if path.suffix.lower() in EXTENSIONS)
+    if chosen := [path for path in paths if path.name == file]:
+        return chosen
     return paths[: config.reference_photos_limit or None]
 
 

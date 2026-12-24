@@ -9,9 +9,11 @@ from google.genai import types
 from google.genai.errors import ServerError
 
 from bot.bot import worker
+from bot.bot.core import reply as reply_module
 from bot.bot.core.reply import reply
 from bot.bot.lexicon import Lexicon
 from bot.llm import response
+from bot.llm.response_model import Response
 from shared.models import Message, MessageRole
 
 BLOCKED_PROMPT = types.GenerateContentResponse(
@@ -51,9 +53,41 @@ async def test_a_failed_reply_is_reported_to_the_user(chat, monkeypatch, outcome
     )
     await chat.session.commit()
 
-    await reply(chat.bot, pool, None, chat.user.id)
+    await reply(chat.bot, pool, None, chat.user.id, 5)
 
     assert [text for method, text in chat.bot.sent if method == "send_message"] == [expected]
+
+
+async def test_a_message_after_the_claim_leaves_the_reply_to_the_next_claim(chat, monkeypatch):
+    @asynccontextmanager
+    async def pool():
+        yield chat.session
+
+    async def generate(*_):
+        return Response(actions=[{"type": "answer_text", "text": "hello"}])
+
+    async def nothing(*_):
+        return []
+
+    monkeypatch.setattr(reply_module, "generate_response", generate)
+    monkeypatch.setattr(reply_module, "build_history", nothing)
+    monkeypatch.setattr(reply_module, "update_relationship", nothing)
+    # Both messages are there when the first reply starts, but the second one took its claim away.
+    for number in (1, 2):
+        chat.session.add(
+            Message(
+                user_id=chat.user.id, role=MessageRole.user, text="hi", message_telegram_id=number
+            )
+        )
+    chat.user.processing_started_at_ts = None
+    await chat.session.commit()
+    await reply(chat.bot, pool, None, chat.user.id, 5)
+    assert "send_message" not in dict(chat.bot.sent)
+
+    chat.user.processing_started_at_ts = 7
+    await chat.session.commit()
+    await reply(chat.bot, pool, None, chat.user.id, 7)
+    assert ("send_message", "hello") in chat.bot.sent
 
 
 async def test_a_stopping_bot_finishes_the_reply_it_started(monkeypatch):
@@ -63,7 +97,7 @@ async def test_a_stopping_bot_finishes_the_reply_it_started(monkeypatch):
     async def claim_users(*_):
         return waiting.pop() if waiting else []
 
-    async def slow_reply(bot, pool, storage, user_id):
+    async def slow_reply(bot, pool, storage, user_id, claimed_at):
         started.set()
         await model_answered.wait()
         sent.append(user_id)

@@ -3,13 +3,15 @@
 from datetime import UTC, datetime
 
 import pytest
+from aiogram import Bot, Dispatcher, Router
 from aiogram.exceptions import TelegramMigrateToChat
-from aiogram.types import Chat, Message
+from aiogram.types import Chat, Message, Update
 from sqlalchemy import select
 
 from bot.bot.core.messaging import formatted, get_chat_id, save_message
 from bot.bot.core.turn import Turn
 from bot.bot.handlers.message import handle_edited_message, router
+from bot.bot.middlewares.db import DbSessionMiddleware
 from shared.models import Message as SavedMessage
 from tests.conftest import FakeStorage, sent_message
 
@@ -124,3 +126,39 @@ async def test_an_edit_removes_everything_after_it_even_from_the_same_second(cha
     texts = (await chat.session.scalars(select(SavedMessage.text).order_by(SavedMessage.id))).all()
     assert texts == ["before", "fixed"]
     assert deleted == [(-7, [3])]
+
+
+async def test_a_failed_handler_saves_nothing_even_if_the_user_is_told():
+    log = []
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def commit(self):
+            log.append("commit")
+
+        async def rollback(self):
+            log.append("rollback")
+
+    router = Router()
+
+    @router.edited_message()
+    async def fail(_):
+        raise RuntimeError
+
+    @router.errors()
+    async def tell(_):
+        log.append("told")
+
+    dispatcher = Dispatcher()
+    dispatcher.update.outer_middleware(DbSessionMiddleware(Session, None))
+    dispatcher.include_router(router)
+    chat = {"id": 1, "type": "private"}
+    message = {"message_id": 1, "date": 0, "edit_date": 1, "chat": chat, "text": "a"}
+    update = Update.model_validate({"update_id": 1, "edited_message": message})
+    await dispatcher.feed_update(Bot("1:a"), update)
+    assert log == ["rollback", "told"]

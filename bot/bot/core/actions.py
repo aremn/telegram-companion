@@ -181,15 +181,21 @@ async def process_action(
 
 async def process_response(
     response: Response, bot: Bot, session: AsyncSession, user: User, storage: Storage
-) -> None:
-    """Each action is saved on its own, so a failed one does not undo or stop the others."""
+) -> list[Exception]:
+    """Each action is saved on its own, so a failed one does not undo or stop the others.
+
+    Return the errors of the failed actions.
+    """
     user_id = user.id
+    errors: list[Exception] = []
     for action in response.actions:
         try:
             await process_action(action, bot, session, user, storage)
             await session.commit()
             logger.info("Action %s completed for user %s", action.type, user_id)
-        except Exception:
+        except Exception as error:
             logger.exception("Action %s failed for user %s", action.type, user_id)
             await session.rollback()
             await session.refresh(user)
+            errors.append(error)
+    return errors

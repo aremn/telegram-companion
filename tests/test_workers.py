@@ -129,6 +129,7 @@ async def test_failed_task_does_not_stop_the_others(pool, monkeypatch):
 
     async def send(response, *_):
         sent.append(response)
+        return [RuntimeError("the user blocked the bot")] if response.endswith("2") else []
 
     async def no_history(*_):
         return []
@@ -144,7 +145,9 @@ async def test_failed_task_does_not_stop_the_others(pool, monkeypatch):
         tasks = {task.prompt: task for task in await session.scalars(select(Task))}
     assert tasks["1"].status is TaskStatus.failed
     assert tasks["1"].error_message == "model is down"
-    assert tasks["0"].status is tasks["2"].status is TaskStatus.completed
+    assert tasks["2"].status is TaskStatus.failed
+    assert tasks["2"].error_message == "the user blocked the bot"
+    assert tasks["0"].status is TaskStatus.completed
 
 
 pytestmark = pytest.mark.skipif(

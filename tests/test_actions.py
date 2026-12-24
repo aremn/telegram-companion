@@ -8,7 +8,9 @@ from sqlalchemy import select
 
 from bot.bot.core import actions, media_actions
 from bot.bot.lexicon import Lexicon
+from shared.config import config
 from shared.models import Message, Task
+from shared.user_state import set_user_preference
 
 
 def returns(value):
@@ -46,7 +48,7 @@ async def test_text_is_sent_and_saved_and_blank_text_is_skipped(chat):
 async def test_media_is_sent_or_the_user_is_told_why_not(
     chat, monkeypatch, action, generator, result, method
 ):
-    monkeypatch.setattr(media_actions, "get_reference_photo_paths", lambda _: [Path("me.jpg")])
+    monkeypatch.setattr(media_actions, "get_reference_photo_paths", lambda *_: [Path("me.jpg")])
     monkeypatch.setattr(media_actions, "reference_photo_parts", returns([]))
     monkeypatch.setattr(media_actions, generator, returns(result))
     assert [m for m, _ in await chat.run(action)] == [method]
@@ -55,7 +57,7 @@ async def test_media_is_sent_or_the_user_is_told_why_not(
 
 
 async def test_a_selfie_needs_a_reference_photo(chat, monkeypatch):
-    monkeypatch.setattr(media_actions, "get_reference_photo_paths", lambda _: [])
+    monkeypatch.setattr(media_actions, "get_reference_photo_paths", lambda *_: [])
     [(method, text)] = await chat.run(SELFIE)
     assert method == "send_message"
     assert text.startswith(Lexicon.PHOTO_REFERENCE_MISSING_MESSAGE[:20])
@@ -86,3 +88,20 @@ def test_every_action_has_a_handler():
     from bot.llm.response_model import Action
 
     assert set(actions.HANDLERS) == set(get_args(Action))
+
+
+async def test_a_video_shows_the_photo_chosen_for_the_user(chat, monkeypatch, tmp_path):
+    for name in ("a.png", "b.png"):
+        (tmp_path / name).write_bytes(b"")
+    await set_user_preference(chat.session, chat.user.id, "persona_reference_dir", str(tmp_path))
+    await set_user_preference(chat.session, chat.user.id, "persona_reference_file", "b.png")
+    monkeypatch.setattr(config, "reference_photos_limit", 1)
+    shown = []
+
+    async def generate(prompt, photos, speech):
+        shown.extend(photo.name for photo in photos)
+        return b"n"
+
+    monkeypatch.setattr(media_actions, "generate_video_note", generate)
+    await chat.run(VIDEO)
+    assert shown == ["b.png"]

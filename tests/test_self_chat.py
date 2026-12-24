@@ -97,6 +97,21 @@ async def test_a_reset_forgets_the_conversation_in_both_databases(talk):
     assert (await talk.mine.scalars(select(Message))).all() == []
 
 
+async def test_a_reply_written_before_a_reset_is_not_sent(talk, monkeypatch):
+    await service.start(talk.mine, CHAT)
+    await talk.partner_says("old question")
+
+    async def generate(**_):
+        await service.start(talk.mine, CHAT, fresh=True)
+        return Response(actions=[{"type": "answer_text", "text": "old answer"}])
+
+    monkeypatch.setattr(worker, "generate_response", generate)
+    partner = await service.started_partner(talk.mine)
+    await worker.take_turn(partner, talk.bot, talk.mine, FakeStorage())
+    assert talk.bot.sent == []
+    assert await talk.heard() == []
+
+
 async def test_nothing_starts_without_the_other_database(talk, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "other_bot_db_url", f"sqlite+aiosqlite:///{tmp_path}/no/such")
     with pytest.raises(OperationalError):

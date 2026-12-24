@@ -8,7 +8,6 @@ from pathlib import Path
 
 from bot.llm.clients import genai_client
 from bot.llm.models import VIDEO_MODEL
-from bot.llm.reference_photos import get_reference_photo_paths
 
 logger = logging.getLogger(__name__)
 
@@ -27,14 +26,14 @@ def _guess_image_mime_type(path: Path) -> str:
     return mime_type or "image/jpeg"
 
 
-async def _reference_images() -> list[dict[str, str]]:
+async def _reference_images(photos: list[Path]) -> list[dict[str, str]]:
     return [
         {
             "type": "image",
             "data": base64.b64encode(await asyncio.to_thread(path.read_bytes)).decode(),
             "mime_type": _guess_image_mime_type(path),
         }
-        for path in get_reference_photo_paths()[:MAX_REFERENCE_IMAGES]
+        for path in photos[:MAX_REFERENCE_IMAGES]
     ]
 
 
@@ -93,7 +92,9 @@ async def _convert_to_video_note(video_bytes: bytes) -> bytes:
         return await asyncio.to_thread(output_path.read_bytes)
 
 
-async def generate_reference_video(prompt: str, speech: str | None = None) -> bytes:
+async def generate_reference_video(
+    prompt: str, photos: list[Path], speech: str | None = None
+) -> bytes:
     logger.info(
         "Generating a video. prompt_len=%d, speech=%s",
         len(prompt),
@@ -123,7 +124,7 @@ async def generate_reference_video(prompt: str, speech: str | None = None) -> by
     interaction = await genai_client.aio.interactions.create(
         model=VIDEO_MODEL,
         input=[
-            *await _reference_images(),
+            *await _reference_images(photos),
             {"type": "text", "text": composition_prefix + avoid + speech_instruction + prompt},
         ],
         response_format={
@@ -141,6 +142,6 @@ async def generate_reference_video(prompt: str, speech: str | None = None) -> by
     return video_bytes
 
 
-async def generate_video_note(prompt: str, speech: str | None = None) -> bytes:
-    raw_video = await generate_reference_video(prompt, speech=speech)
+async def generate_video_note(prompt: str, photos: list[Path], speech: str | None = None) -> bytes:
+    raw_video = await generate_reference_video(prompt, photos, speech=speech)
     return await _convert_to_video_note(raw_video)

@@ -4,6 +4,7 @@ import logging
 
 from aiogram import Bot
 from aiogram.utils.chat_action import ChatActionSender
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bot.bot.core.actions import process_response
@@ -29,7 +30,9 @@ async def reply(
     session_pool: async_sessionmaker[AsyncSession],
     storage: Storage,
     user_id: int,
+    claimed_at: int,
 ) -> None:
+    """Answer a user claimed by `claim_users`. A newer message takes the claim away."""
     async with session_pool() as session:
         user = await session.get(DbUser, user_id)
         if not user:
@@ -62,14 +65,15 @@ async def reply(
                 )
                 return
 
-            last_message = await get_last_message(user.id, MessageRole.user, session)
-            assert last_message
-            if last_message.id > max(message.id for message in user.messages):
-                logger.info(
-                    "New message arrived; skipping current response for user %s.", user.telegram_id
-                )
+            claim = await session.scalar(
+                select(DbUser.processing_started_at_ts).where(DbUser.id == user.id)
+            )
+            if claim != claimed_at:
+                logger.info("User %s wrote again or cleared the memory", user.telegram_id)
                 return
 
             await process_response(content, bot, session, user, storage)
 
+            last_message = await get_last_message(user.id, MessageRole.user, session)
+            assert last_message
             await update_relationship(bot, chat_id, user, last_message, content, session)

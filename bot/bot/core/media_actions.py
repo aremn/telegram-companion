@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Awaitable
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from aiogram.types import BufferedInputFile
@@ -45,7 +46,7 @@ async def send_video_note(turn: Turn, action: ActionSendMyVideoNote) -> None:
     video = await _generated(
         turn,
         action,
-        generate_video_note(action.prompt, speech=action.speech),
+        generate_video_note(action.prompt, await _reference_photos(turn), speech=action.speech),
         Lexicon.VIDEO_GENERATION_FAILED_MESSAGE,
     )
     if video:
@@ -65,10 +66,7 @@ async def send_picture(turn: Turn, action: ActionSendPicture) -> None:
 
 
 async def send_selfie(turn: Turn, action: ActionSendMyPhoto) -> None:
-    preferences = await get_user_preferences(turn.session, turn.user.id)
-    paths = get_reference_photo_paths(preferences.get("persona_reference_dir") or None)
-    chosen = [path for path in paths if path.name == preferences.get("persona_reference_file")]
-    paths = chosen or paths
+    paths = await _reference_photos(turn)
     if not paths:
         logger.error("No reference photos found for photo generation")
         await turn.say(Lexicon.PHOTO_REFERENCE_MISSING_MESSAGE, action.reply_to_message_id)
@@ -94,6 +92,13 @@ async def send_selfie(turn: Turn, action: ActionSendMyPhoto) -> None:
     )
     if photo:
         await _send_photo(turn, action, "photo", photo)
+
+
+async def _reference_photos(turn: Turn) -> list[Path]:
+    preferences = await get_user_preferences(turn.session, turn.user.id)
+    return get_reference_photo_paths(
+        preferences.get("persona_reference_dir"), preferences.get("persona_reference_file")
+    )
 
 
 async def _generated(turn: Turn, action: Any, generation: Awaitable[Any], failure: str) -> Any:

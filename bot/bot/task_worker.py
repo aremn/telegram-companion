@@ -69,8 +69,10 @@ async def _send(
         messages = await build_history(user, storage)
         messages.append(Content(role="user", parts=[Part(text=f"[INTERNAL TASK] {task.prompt}")]))
         response = await generate_response(messages=messages, user=user, session=session)
-        await process_response(response, bot, session, user, storage)
+        errors = await process_response(response, bot, session, user, storage)
         await session.commit()
+        if errors:
+            raise errors[0]
     return TaskStatus.completed
 
 

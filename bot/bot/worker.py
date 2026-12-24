@@ -40,9 +40,10 @@ async def process_generation_tasks(
     try:
         while True:
             try:
-                for user_id in await claim_users(session_pool, int(datetime.now(UTC).timestamp())):
+                now_ts = int(datetime.now(UTC).timestamp())
+                for user_id in await claim_users(session_pool, now_ts):
                     logger.info("Processing user %s", user_id)
-                    task = asyncio.create_task(reply(bot, session_pool, storage, user_id))
+                    task = asyncio.create_task(reply(bot, session_pool, storage, user_id, now_ts))
                     replies.add(task)
                     task.add_done_callback(replies.discard)
             except Exception:
