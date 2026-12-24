@@ -5,13 +5,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential python3-dev \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
-COPY pyproject.toml uv.lock* README.md ./
+COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --extra migrations --no-install-project
 
 COPY shared/ ./shared/

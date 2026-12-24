@@ -30,3 +30,21 @@ jobs:
           TELEGRAM_BOT_TOKEN: "1:test"
           GEMINI_API_KEY: test
       - run: uv run --no-sync pytest -q
+  docker:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: test
+    steps:
+      - uses: actions/checkout@v4
+      - run: printf 'TELEGRAM_BOT_TOKEN=1:test\nGEMINI_API_KEY=test\n' > .env
+      - name: Migrations finish and the admin panel answers
+        run: |
+          docker compose up --build --detach admin
+          curl --fail --silent --retry 20 --retry-delay 2 --retry-all-errors http://localhost:8501/_stcore/health
+      - name: The bot image has all it needs
+        run: |
+          docker compose build bot
+          docker compose run --rm bot uv run --no-sync python -c "import bot.bot.main"
+          docker compose run --rm bot ffmpeg -version
+      - if: failure()
+        run: docker compose logs

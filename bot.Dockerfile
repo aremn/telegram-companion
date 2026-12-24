@@ -6,16 +6,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential ffmpeg python3-dev \
+    && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
-COPY pyproject.toml uv.lock* ./
+COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --extra bot --no-install-project
 
 COPY . .
 
 RUN uv sync --frozen --no-dev --extra bot
 
-CMD ["uv", "run", "python", "-m", "bot.bot.main"]
+CMD ["uv", "run", "--no-sync", "python", "-m", "bot.bot.main"]

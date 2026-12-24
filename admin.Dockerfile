@@ -9,7 +9,7 @@ WORKDIR /app
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
-COPY pyproject.toml uv.lock* ./
+COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --extra admin --no-install-project
 
 COPY . .
@@ -18,4 +18,4 @@ RUN uv sync --frozen --no-dev --extra admin
 
 EXPOSE 8501
 
-CMD ["uv", "run", "streamlit", "run", "admin/app/streamlit_app.py", "--server.port=8501", "--server.headless=true"]
+CMD ["uv", "run", "--no-sync", "streamlit", "run", "admin/app/streamlit_app.py", "--server.port=8501", "--server.headless=true"]
