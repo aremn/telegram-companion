@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from bot.llm.service import ActivityState, generate_activity_state
+from bot.llm.persona_activity import ActivityState, generate_activity_state
 from shared.instance_paths import episodes_dir, memories_dir
 from shared.models import Mood, PersonaState, Task, TaskStatus, User
 from shared.persona import load_persona_profile

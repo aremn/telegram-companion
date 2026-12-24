@@ -3,8 +3,9 @@ import logging
 from pathlib import Path
 
 from bot.llm.activity import apply_activity_to_prompt, build_activity_message, load_latest_activity
+from bot.llm.gemini import ContentFilterError
+from bot.llm.images import generate_my_photo
 from bot.llm.reference_photos import get_reference_photo_contents_for_paths
-from bot.llm.service import ContentFilterError, generate_my_photo
 from bot.llm.tools import generate_photo_prompt
 
 logger = logging.getLogger(__name__)
