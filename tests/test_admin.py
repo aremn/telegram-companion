@@ -79,6 +79,14 @@ def test_each_day_is_shown_with_its_first_message(app, params):
     assert days["date"].tolist()[1:] == ["1970-01-03", "1970-01-02"]
 
 
+def test_a_cut_list_of_messages_says_so(app, monkeypatch):
+    monkeypatch.setattr("admin.app.tables.MESSAGES_SHOWN", 3)
+    open_view(app, "messages")
+    assert not app.exception
+    assert len(app.dataframe[-1].value) == 3
+    assert "The last 3 of 4 messages" in [caption.value for caption in app.caption]
+
+
 def test_persona_settings_are_saved_and_reset(app):
     open_view(app, "sessions", user_id="1")
     next(field for field in app.text_input if field.label == "Name").input("Mia")

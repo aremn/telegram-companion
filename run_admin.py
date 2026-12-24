@@ -20,6 +20,7 @@ def main() -> None:
         "streamlit",
         "run",
         str(app_path),
+        "--server.address=127.0.0.1",  # Streamlit listens on every network interface by default
         "--server.headless=true",
         "--browser.gatherUsageStats=false",
         f"--server.port={port}",

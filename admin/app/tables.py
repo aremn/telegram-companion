@@ -12,6 +12,8 @@ from admin.app.navigation import View, open_selected
 from admin.app.user_page import show_user
 from shared.models import MediaType, Message, PersonaState, User
 
+MESSAGES_SHOWN = 200
+
 
 def users_view():
     st.title("Users")
@@ -213,11 +215,14 @@ def messages_view():
             clean_date = session_date.strip("'\"")
             query = query.filter(date_expr == clean_date)
 
-        messages = query.limit(200).all()
+        total = query.count()
+        messages = query.limit(MESSAGES_SHOWN).all()
 
     if not messages:
         st.info("No messages found.")
         return
+    if total > len(messages):
+        st.caption(f"The last {len(messages)} of {total} messages")
 
     include_user_column = user_id is None or user_id == 0
 
