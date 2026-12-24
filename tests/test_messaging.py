@@ -59,6 +59,14 @@ async def test_the_source_of_a_forwarded_message_is_kept(chat, origin, name):
     assert (saved.is_forward, saved.message_from_name) == (True, name)
 
 
+async def test_a_text_too_long_for_telegram_is_sent_in_parts(chat):
+    text = "\n".join(["😀 слово"] * 700)
+    sent = await chat.run({"type": "answer_text", "text": text})
+    assert len(sent) == 2
+    assert all(len(part.encode("utf-16-le")) // 2 <= 4096 for _, part in sent)
+    assert "".join(part for _, part in sent).count("слово") == 700
+
+
 async def test_a_typo_correction_is_not_read_as_markup(chat):
     assert await chat.run({"type": "typo_correction", "correction": "*привет"}) == [
         ("send_message", "*привет")

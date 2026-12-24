@@ -6,7 +6,12 @@ from aiogram.exceptions import TelegramMigrateToChat
 from aiogram.types import Message, ReplyParameters
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bot.bot.core.messaging import formatted, get_last_message, save_message
+from bot.bot.core.messaging import (
+    formatted,
+    formatted_messages,
+    get_last_message,
+    save_message,
+)
 from bot.bot.prefs import LAST_CHAT_ID_KEY
 from shared.models import MessageRole, User
 from shared.storage import Storage
@@ -24,8 +29,9 @@ class Turn:
     chat_id: int
 
     async def say(self, text: str, reply_to: int | None = None) -> None:
-        text, entities = formatted(text)
-        await self.send(self.bot.send_message, reply_to, text=text, entities=entities)
+        for part, entities in formatted_messages(text):
+            await self.send(self.bot.send_message, reply_to, text=part, entities=entities)
+            reply_to = None  # only the first part is the reply
 
     async def send(self, method: Any, reply_to: int | None = None, **content: Any) -> None:
         reply = reply_to and ReplyParameters(message_id=reply_to, allow_sending_without_reply=True)

@@ -12,7 +12,7 @@ from aiogram.types import (
 )
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from telegramify_markdown import convert
+from telegramify_markdown import convert, split_entities
 
 from bot.bot.prefs import LAST_CHAT_ID_KEY
 from shared.models import MediaType, MessageRole
@@ -21,11 +21,21 @@ from shared.models import User as DbUser
 from shared.storage import Storage
 from shared.user_state import get_user_preferences
 
+MESSAGE_LIMIT = 4096  # of Telegram, in UTF-16 units
+
 
 def formatted(markdown: str) -> tuple[str, list[MessageEntity]]:
     """Text and its formatting apart, so nothing the model writes can break Telegram's parser."""
     text, entities = convert(markdown)
     return text, [MessageEntity(**entity.to_dict()) for entity in entities]
+
+
+def formatted_messages(markdown: str) -> list[tuple[str, list[MessageEntity]]]:
+    """The same for a text that may be too long for one message."""
+    return [
+        (text, [MessageEntity(**entity.to_dict()) for entity in entities])
+        for text, entities in split_entities(*convert(markdown), MESSAGE_LIMIT)
+    ]
 
 
 def chat_id_from(preferences: dict[str, str], user: DbUser) -> int:
